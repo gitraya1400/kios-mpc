@@ -48,7 +48,9 @@ function Icon({
     | "upload"
     | "check"
     | "eye"
-    | "send";
+    | "send"
+    | "up"
+    | "down";
 }) {
   const paths = {
     orders: (
@@ -107,6 +109,8 @@ function Icon({
       </>
     ),
     send: <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z" />,
+    up: <path d="m18 15-6-6-6 6" />,
+    down: <path d="m6 9 6 6 6-6" />,
   };
 
   return (
@@ -161,6 +165,7 @@ export default function Admin({ onNavigate }: AdminProps) {
     adjustStock,
     createMenu,
     deleteMenu,
+    reorderMenus,
     addOrder,
     updateOrderPayment,
     toggleOrderCollected,
@@ -217,6 +222,7 @@ export default function Admin({ onNavigate }: AdminProps) {
   });
   const [imagePreview, setImagePreview] = useState("");
   const [imageError, setImageError] = useState("");
+  const [draggedMenuId, setDraggedMenuId] = useState<string | null>(null);
 
   // Manual order modal state
   const [manualModalOpen, setManualModalOpen] = useState(false);
@@ -457,6 +463,33 @@ export default function Admin({ onNavigate }: AdminProps) {
     void deleteMenu(item.id);
     if (editingId === item.id) cancelEditMenu();
     showToast(`Menu "${item.name}" dihapus.`);
+  };
+
+  const handleMoveMenu = async (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= menus.length) return;
+    const next = [...menus];
+    const [moved] = next.splice(index, 1);
+    next.splice(targetIndex, 0, moved);
+    await reorderMenus(next);
+    showToast(`Urutan "${moved.name}" dipindah ke posisi #${targetIndex + 1}.`);
+  };
+
+  const handleDropMenu = async (targetId: string) => {
+    if (!draggedMenuId || draggedMenuId === targetId) {
+      setDraggedMenuId(null);
+      return;
+    }
+    const fromIndex = menus.findIndex((m) => m.id === draggedMenuId);
+    const toIndex = menus.findIndex((m) => m.id === targetId);
+    setDraggedMenuId(null);
+    if (fromIndex < 0 || toIndex < 0) return;
+
+    const next = [...menus];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    await reorderMenus(next);
+    showToast(`Urutan "${moved.name}" dipindah ke posisi #${toIndex + 1}.`);
   };
 
   const handleAddManualOrder = async (event: FormEvent) => {
@@ -1528,9 +1561,22 @@ export default function Admin({ onNavigate }: AdminProps) {
               </div>
 
               <div className="admin-panel created-menu-list">
-                <span>Katalog Menu Aktif ({menus.length})</span>
-                {menus.map((item) => (
-                  <div className="catalog-row" key={item.id}>
+                <span>Atur Urutan & Katalog Menu ({menus.length})</span>
+                <p className="catalog-hint">
+                  Klik panah <b>↑ / ↓</b> atau seret (drag) kartu untuk mengubah urutan tampilan
+                  menu di halaman utama.
+                </p>
+                {menus.map((item, index) => (
+                  <div
+                    className={`catalog-row ${draggedMenuId === item.id ? "is-dragging" : ""}`}
+                    key={item.id}
+                    draggable
+                    onDragStart={() => setDraggedMenuId(item.id)}
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={() => void handleDropMenu(item.id)}
+                    onDragEnd={() => setDraggedMenuId(null)}
+                  >
+                    <span className="catalog-order-num">#{index + 1}</span>
                     <img src={item.image} alt={item.name} />
                     <div className="catalog-row__meta">
                       <strong>{item.name}</strong>
@@ -1539,6 +1585,24 @@ export default function Admin({ onNavigate }: AdminProps) {
                       </small>
                     </div>
                     <div className="catalog-row__actions">
+                      <button
+                        type="button"
+                        disabled={index === 0}
+                        title="Geser ke atas"
+                        aria-label={`Geser ${item.name} ke atas`}
+                        onClick={() => void handleMoveMenu(index, -1)}
+                      >
+                        <Icon name="up" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={index === menus.length - 1}
+                        title="Geser ke bawah"
+                        aria-label={`Geser ${item.name} ke bawah`}
+                        onClick={() => void handleMoveMenu(index, 1)}
+                      >
+                        <Icon name="down" />
+                      </button>
                       <button
                         type="button"
                         title={`Edit ${item.name}`}

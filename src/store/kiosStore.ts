@@ -73,6 +73,8 @@ const MENUS_KEY = "kios_mpc_menus_v2";
 const ORDERS_KEY = "kios_mpc_orders_v3";
 const SETTINGS_KEY = "kios_mpc_settings_v1";
 const BUYER_KEY = "kios_mpc_buyer_v2";
+const CART_KEY = "kios_mpc_cart_v1";
+const PAYMENT_DEADLINE_KEY = "kios_mpc_payment_deadline_v1";
 const SYNC_EVENT = "kios-mpc-store-sync";
 
 const DEFAULT_IMAGE_MAP: Record<string, string> = {
@@ -463,6 +465,55 @@ export function saveBuyerDraft(draft: BuyerDraft) {
   }
 }
 
+export function loadCartDraft(): Record<string, number> {
+  const raw = readStorage<Record<string, unknown>>(CART_KEY, {});
+  const cleaned: Record<string, number> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    const qty = typeof val === "number" ? Math.floor(val) : 0;
+    if (qty > 0) cleaned[key] = qty;
+  }
+  return cleaned;
+}
+
+export function saveCartDraft(cart: Record<string, number>) {
+  try {
+    if (Object.keys(cart).length === 0) {
+      window.localStorage.removeItem(CART_KEY);
+    } else {
+      window.localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadPaymentDeadline(): number | null {
+  try {
+    const raw = window.localStorage.getItem(PAYMENT_DEADLINE_KEY);
+    if (!raw) return null;
+    const deadline = Number(raw);
+    if (!Number.isFinite(deadline) || deadline <= Date.now()) {
+      window.localStorage.removeItem(PAYMENT_DEADLINE_KEY);
+      return null;
+    }
+    return deadline;
+  } catch {
+    return null;
+  }
+}
+
+export function savePaymentDeadline(deadline: number | null) {
+  try {
+    if (deadline === null) {
+      window.localStorage.removeItem(PAYMENT_DEADLINE_KEY);
+    } else {
+      window.localStorage.setItem(PAYMENT_DEADLINE_KEY, String(deadline));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function useKiosStore(options?: { realtime?: boolean }) {
   const enableRealtime = options?.realtime ?? true;
   const [menus, setMenusState] = useState<MenuItem[]>(() =>
@@ -699,6 +750,33 @@ export function useKiosStore(options?: { realtime?: boolean }) {
     [fetchFromSupabase, persistMenusLocal],
   );
 
+  const reorderMenus = useCallback(
+    async (orderedMenus: MenuItem[]) => {
+      menusRef.current = orderedMenus;
+      setMenusState(orderedMenus);
+
+      const client = supabase;
+      if (client) {
+        const updates = orderedMenus.map((item, index) =>
+          client
+            .from("menus")
+            .update({ sort_order: index + 1 })
+            .eq("id", item.id),
+        );
+        const results = await Promise.all(updates);
+        const failed = results.find((res) => res.error);
+        if (failed?.error) {
+          setSyncError(failed.error.message);
+          void fetchFromSupabase();
+        }
+        return;
+      }
+
+      writeStorage(MENUS_KEY, orderedMenus);
+    },
+    [fetchFromSupabase],
+  );
+
   const addOrder = useCallback(
     async (payload: {
       name: string;
@@ -890,6 +968,7 @@ export function useKiosStore(options?: { realtime?: boolean }) {
     adjustStock,
     createMenu,
     deleteMenu,
+    reorderMenus,
     addOrder,
     updateOrderPayment,
     toggleOrderCollected,

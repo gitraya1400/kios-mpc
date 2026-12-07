@@ -13,17 +13,21 @@ import {
   formatPrice,
   formatShortPrice,
   loadBuyerDraft,
+  loadCartDraft,
+  loadPaymentDeadline,
   MenuItem,
   Order,
   ORDER_PERIOD_TEXT,
   saveBuyerDraft,
+  saveCartDraft,
+  savePaymentDeadline,
   useKiosStore,
   WA_ADMIN_DISPLAY,
   WA_ADMIN_NAME,
   WA_ADMIN_NUMBER,
 } from "./store/kiosStore";
 
-const PAYMENT_TIMEOUT_SECONDS = 10 * 60; // 10 menit
+const PAYMENT_TIMEOUT_SECONDS = 15 * 60; // 15 menit
 
 type CheckoutStep = "cart" | "payment" | "success";
 
@@ -159,21 +163,42 @@ function buildWhatsAppUrl(order: Order) {
 
 function Storefront() {
   const { menus, maintenance, addOrder } = useKiosStore({ realtime: false });
-  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [quantities, setQuantities] = useState<Record<string, number>>(() => loadCartDraft());
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [cartOpen, setCartOpen] = useState(false);
   const [noticeVisible, setNoticeVisible] = useState(false);
 
-  // Checkout & 10-minute QRIS payment state
-  const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>("cart");
+  // Restore active 15-minute payment session if mobile browser reloaded while switching to e-wallet/m-Banking
+  const initialDeadline = useMemo(() => loadPaymentDeadline(), []);
+  const hasRestoredPayment = Boolean(initialDeadline && Object.keys(quantities).length > 0);
+
+  const [cartOpen, setCartOpen] = useState<boolean>(hasRestoredPayment);
+  const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>(
+    hasRestoredPayment ? "payment" : "cart",
+  );
   const [buyer, setBuyer] = useState<BuyerDraft>(() => loadBuyerDraft());
-  const [paymentDeadline, setPaymentDeadline] = useState<number | null>(null);
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(PAYMENT_TIMEOUT_SECONDS);
+  const [paymentDeadline, setPaymentDeadline] = useState<number | null>(
+    hasRestoredPayment ? initialDeadline : null,
+  );
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
+    hasRestoredPayment && initialDeadline
+      ? Math.max(0, Math.ceil((initialDeadline - Date.now()) / 1000))
+      : PAYMENT_TIMEOUT_SECONDS,
+  );
   const [proofPreview, setProofPreview] = useState<string>("");
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [lastCheckout, setLastCheckout] = useState<{ order: Order; waUrl: string } | null>(null);
+
+  // Persist cart automatically so mobile tab reloads never wipe selected items
+  useEffect(() => {
+    saveCartDraft(quantities);
+  }, [quantities]);
+
+  // Persist active payment deadline while on QRIS step
+  useEffect(() => {
+    savePaymentDeadline(checkoutStep === "payment" ? paymentDeadline : null);
+  }, [checkoutStep, paymentDeadline]);
 
   const selected: MenuItem | null = useMemo(
     () => menus.find((item) => item.id === selectedId) ?? null,
@@ -340,7 +365,7 @@ const requestConfirmCheckout = () => {
   if (!cartItems.length || submitting) return;
 
   if (remainingSeconds <= 0) {
-    setCheckoutError("Batas waktu 10 menit telah habis. Klik Mulai Ulang untuk membayar.");
+    setCheckoutError("Batas waktu 15 menit telah habis. Klik Mulai Ulang untuk membayar.");
     return;
   }
 
@@ -358,7 +383,7 @@ const handleConfirmPayment = async () => {
 
   if (remainingSeconds <= 0) {
     setConfirmModalOpen(false);
-    setCheckoutError("Batas waktu 10 menit telah habis. Klik Mulai Ulang untuk membayar.");
+    setCheckoutError("Batas waktu 15 menit telah habis. Klik Mulai Ulang untuk membayar.");
     return;
   }
 
@@ -987,12 +1012,12 @@ return (
                 <strong>{formatPrice(totalPrice)}</strong>
               </div>
               <button type="submit" form="buyer-step-form" className="checkout-wa-btn">
-                Lanjut Checkout (QRIS · 10 Menit)
+                Lanjut Checkout (QRIS · 15 Menit)
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M5 12h14m-6-6 6 6-6 6" />
                 </svg>
               </button>
-              <small>Pembayaran wajib lunas via QRIS (batas waktu 10 menit, tanpa DP).</small>
+              <small>Pembayaran wajib lunas via QRIS (batas waktu 15 menit, tanpa DP).</small>
             </div>
           )}
 
@@ -1007,7 +1032,7 @@ return (
                 {submitting
                   ? "Mengirim Bukti & Pesanan..."
                   : isExpired
-                    ? "Waktu Habis (10 Menit)"
+                    ? "Waktu Habis (15 Menit)"
                     : !proofPreview
                       ? "Upload SS Pembayaran Dulu"
                       : "Checkout & Kirim Konfirmasi WA"}
