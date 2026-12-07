@@ -8,11 +8,14 @@ import qrisKiosMpc from "./assets/qris-kios-mpc.jpg";
 import {
   BuyerDraft,
   compressImageFile,
+  DISTRIBUTION_LOCATION,
+  DISTRIBUTION_TEXT,
   formatPrice,
   formatShortPrice,
   loadBuyerDraft,
   MenuItem,
   Order,
+  ORDER_PERIOD_TEXT,
   saveBuyerDraft,
   useKiosStore,
   WA_ADMIN_DISPLAY,
@@ -145,6 +148,9 @@ function buildWhatsAppUrl(order: Order) {
     `*Total Dibayar:* ${formatPrice(order.total)} (Lunas via QRIS)`,
     "*Status:* Bukti SS pembayaran sudah saya upload di website.",
     "",
+    ` *Periode Pemesanan:* ${ORDER_PERIOD_TEXT}`,
+    ` *Distribusi:* ${DISTRIBUTION_TEXT} (${DISTRIBUTION_LOCATION})`,
+    "",
     "Mohon dicek dan di-ACC ya Kak. Terima kasih!",
   ].join("\n");
 
@@ -152,7 +158,7 @@ function buildWhatsAppUrl(order: Order) {
 }
 
 function Storefront() {
-  const { menus, addOrder } = useKiosStore({ realtime: false });
+  const { menus, maintenance, addOrder } = useKiosStore({ realtime: false });
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
@@ -378,6 +384,56 @@ function Storefront() {
   const isExpired = checkoutStep === "payment" && remainingSeconds <= 0;
   const isUrgent = checkoutStep === "payment" && remainingSeconds > 0 && remainingSeconds <= 120;
 
+  // Full-screen Maintenance Lock Mode controlled from /admin-MPC
+  if (maintenance.enabled && maintenance.mode === "full") {
+    return (
+      <div className="site-shell">
+        <div className="page-bg" aria-hidden="true">
+          <picture>
+            <source media="(max-width: 768px)" srcSet={bgMobile} />
+            <img src={bgDesktop} alt="" />
+          </picture>
+          <div className="page-bg__scrim" />
+        </div>
+
+        <main className="maintenance-screen">
+          <section className="maintenance-card" role="status" aria-live="polite">
+            <div className="maintenance-card__media">
+              <img className="maintenance-card__logo" src={mpcLogo} alt="Logo MPC" />
+              <img
+                className="maintenance-card__mascot"
+                src={mascotSticker}
+                alt="Maskot Kios MPC"
+              />
+            </div>
+            <span className="maintenance-badge">Sedang Maintenance</span>
+            <h1>Kios MPC Lagi Beres-Beres Sebentar</h1>
+            <p>{maintenance.message}</p>
+            <div className="maintenance-card__actions">
+              <a
+                href={`https://wa.me/${WA_ADMIN_NUMBER}?text=${encodeURIComponent(
+                  `Halo Kak ${WA_ADMIN_NAME}, saya mau tanya info Pre-Order Kios MPC.`,
+                )}`}
+                target="_blank"
+                rel="noreferrer"
+                className="checkout-wa-btn"
+              >
+                Hubungi Kak {WA_ADMIN_NAME} via WhatsApp
+              </a>
+              <button
+                type="button"
+                className="checkout-secondary-btn"
+                onClick={() => window.location.reload()}
+              >
+                Coba Muat Ulang Halaman
+              </button>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="site-shell">
       {/* Fixed full-viewport artwork layer: automatically swaps desktop 16:9 and mobile portrait BG */}
@@ -388,6 +444,13 @@ function Storefront() {
         </picture>
         <div className="page-bg__scrim" />
       </div>
+
+      {maintenance.enabled && maintenance.mode === "banner" && (
+        <div className="maintenance-banner" role="status" aria-live="polite">
+          <span>Info Maintenance</span>
+          <p>{maintenance.message}</p>
+        </div>
+      )}
 
       <main className="site-content">
         <header className="hero">
@@ -403,6 +466,19 @@ function Storefront() {
           <p className="hero__tagline">
             Rasa khas dari Timur, dibuat dengan hati untuk temani harimu.
           </p>
+          <div className="hero__schedule" aria-label="Jadwal Pre-Order dan Distribusi">
+            <div className="hero__schedule-item">
+              <span>📆 Periode Pemesanan</span>
+              <strong>{ORDER_PERIOD_TEXT}</strong>
+            </div>
+            <div className="hero__schedule-divider" aria-hidden="true" />
+            <div className="hero__schedule-item">
+              <span>📍 Distribusi</span>
+              <strong>
+                {DISTRIBUTION_TEXT} · {DISTRIBUTION_LOCATION}
+              </strong>
+            </div>
+          </div>
         </header>
 
         <section className="menu-section" id="menu">
@@ -421,9 +497,8 @@ function Storefront() {
               const soldOut = item.stock <= 0;
               return (
                 <article
-                  className={`menu-card ${soldOut ? "menu-card--soldout" : ""} ${
-                    quantity > 0 ? "menu-card--active" : ""
-                  }`}
+                  className={`menu-card ${soldOut ? "menu-card--soldout" : ""} ${quantity > 0 ? "menu-card--active" : ""
+                    }`}
                   key={item.id}
                   onClick={() => setSelectedId(item.id)}
                   style={{ "--card-index": index } as React.CSSProperties}
@@ -441,9 +516,8 @@ function Storefront() {
                       <img src={item.image} alt={item.name} loading="lazy" />
                       <span className="menu-card__tag">{item.tag}</span>
                       <span
-                        className={`menu-card__stock ${
-                          soldOut ? "is-empty" : item.stock <= 8 ? "is-low" : ""
-                        }`}
+                        className={`menu-card__stock ${soldOut ? "is-empty" : item.stock <= 8 ? "is-low" : ""
+                          }`}
                       >
                         {soldOut ? "Habis" : `Sisa ${item.stock}`}
                       </span>
@@ -480,8 +554,12 @@ function Storefront() {
           </div>
           <div className="order-note__details">
             <span>
-              <b>Lokasi Ambil</b>
-              Polstat STIS
+              <b>📆 Periode Pemesanan</b>
+              {ORDER_PERIOD_TEXT}
+            </span>
+            <span>
+              <b>📍 Distribusi</b>
+              {DISTRIBUTION_TEXT} · {DISTRIBUTION_LOCATION}
             </span>
             <span>
               <b>WhatsApp Pemesanan</b>
@@ -648,6 +726,12 @@ function Storefront() {
                     bukti SS QRIS.
                   </p>
                   <div className="checkout-success__summary">
+                    <div className="checkout-success__buyer">
+                      <span>Pemesan</span>
+                      <b>
+                        {lastCheckout.order.name} ({lastCheckout.order.className})
+                      </b>
+                    </div>
                     {lastCheckout.order.items.map((line, i) => (
                       <div key={`${line.menuId}-${i}`}>
                         <span>
@@ -656,6 +740,22 @@ function Storefront() {
                         <b>{formatPrice(line.price * line.qty)}</b>
                       </div>
                     ))}
+                    <div className="checkout-success__total">
+                      <span>Total Lunas (QRIS)</span>
+                      <strong>{formatPrice(lastCheckout.order.total)}</strong>
+                    </div>
+                  </div>
+                  <div className="checkout-success__schedule">
+                    <div>
+                      <span>📆 Periode Pemesanan</span>
+                      <b>{ORDER_PERIOD_TEXT}</b>
+                    </div>
+                    <div>
+                      <span>📍 Distribusi</span>
+                      <b>
+                        {DISTRIBUTION_TEXT} ({DISTRIBUTION_LOCATION})
+                      </b>
+                    </div>
                   </div>
                   <div className="checkout-success__actions">
                     <a
@@ -692,9 +792,8 @@ function Storefront() {
                 <div className="payment-step">
                   {/* 10-minute countdown banner */}
                   <div
-                    className={`payment-timer ${
-                      isExpired ? "is-expired" : isUrgent ? "is-urgent" : ""
-                    }`}
+                    className={`payment-timer ${isExpired ? "is-expired" : isUrgent ? "is-urgent" : ""
+                      }`}
                   >
                     <ClockIcon />
                     <div>

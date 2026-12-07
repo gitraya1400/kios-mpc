@@ -47,12 +47,31 @@ export type BuyerDraft = {
   phone: string;
 };
 
+export type MaintenanceMode = "full" | "banner";
+
+export type MaintenanceSettings = {
+  enabled: boolean;
+  mode: MaintenanceMode;
+  message: string;
+};
+
+export const DEFAULT_MAINTENANCE: MaintenanceSettings = {
+  enabled: false,
+  mode: "full",
+  message:
+    "Kios MPC sedang dalam pemeliharaan sebentar untuk pembaruan menu dan sistem. Mohon ditunggu ya!",
+};
+
 export const WA_ADMIN_NUMBER = "6282238733710";
 export const WA_ADMIN_DISPLAY = "0822 3873 3710";
 export const WA_ADMIN_NAME = "Difa";
+export const ORDER_PERIOD_TEXT = "Senin, 07–14 Desember 2026 pukul 23.59";
+export const DISTRIBUTION_TEXT = "Kamis, 17 Desember 2026";
+export const DISTRIBUTION_LOCATION = "Polstat STIS";
 
 const MENUS_KEY = "kios_mpc_menus_v2";
 const ORDERS_KEY = "kios_mpc_orders_v3";
+const SETTINGS_KEY = "kios_mpc_settings_v1";
 const BUYER_KEY = "kios_mpc_buyer_v2";
 const SYNC_EVENT = "kios-mpc-store-sync";
 
@@ -269,6 +288,22 @@ function mapDbOrder(row: DbOrderRow): Order {
   };
 }
 
+type DbSettingsRow = {
+  id: string;
+  maintenance_enabled: boolean;
+  maintenance_mode: string;
+  maintenance_message: string;
+};
+
+function mapDbSettings(row?: DbSettingsRow | null): MaintenanceSettings {
+  if (!row) return DEFAULT_MAINTENANCE;
+  return {
+    enabled: Boolean(row.maintenance_enabled),
+    mode: row.maintenance_mode === "banner" ? "banner" : "full",
+    message: row.maintenance_message || DEFAULT_MAINTENANCE.message,
+  };
+}
+
 export const formatPrice = (price: number) =>
   new Intl.NumberFormat("id-ID", {
     style: "currency",
@@ -286,12 +321,17 @@ export const formatShortPrice = (price: number) => {
   return `${price}`;
 };
 
-export const formatWhatsAppLink = (rawPhone: string) => {
+export const formatWhatsAppLink = (rawPhone: string, text?: string) => {
   const digits = rawPhone.replace(/\D/g, "");
   if (!digits) return "#";
-  if (digits.startsWith("62")) return `https://wa.me/${digits}`;
-  if (digits.startsWith("0")) return `https://wa.me/62${digits.slice(1)}`;
-  return `https://wa.me/62${digits}`;
+  const normalized = digits.startsWith("62")
+    ? digits
+    : digits.startsWith("0")
+      ? `62${digits.slice(1)}`
+      : `62${digits}`;
+  return text
+    ? `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`
+    : `https://wa.me/${normalized}`;
 };
 
 export const formatPhoneDisplay = (rawPhone: string) => {
@@ -434,6 +474,9 @@ export function useKiosStore(options?: { realtime?: boolean }) {
   const [orders, setOrdersState] = useState<Order[]>(() =>
     isSupabaseConfigured ? [] : readStorage(ORDERS_KEY, DEFAULT_ORDERS),
   );
+  const [maintenance, setMaintenanceState] = useState<MaintenanceSettings>(() =>
+    readStorage(SETTINGS_KEY, DEFAULT_MAINTENANCE),
+  );
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
   const [syncError, setSyncError] = useState<string | null>(null);
 
@@ -441,7 +484,7 @@ export function useKiosStore(options?: { realtime?: boolean }) {
     const client = supabase;
     if (!client) return;
     try {
-      const [menusRes, ordersRes] = await Promise.all([
+      const [menusRes, ordersRes, settingsRes] = await Promise.all([
         client
           .from("menus")
           .select("id,name,description,price,image,stock,tag")
@@ -453,6 +496,11 @@ export function useKiosStore(options?: { realtime?: boolean }) {
             "id,name,nim,class_name,phone,items,total,payment,payment_proof_url,collected,created_at",
           )
           .order("created_at", { ascending: false }),
+        client
+          .from("app_settings")
+          .select("id,maintenance_enabled,maintenance_mode,maintenance_message")
+          .eq("id", "main")
+          .maybeSingle(),
       ]);
 
       if (menusRes.error) throw menusRes.error;
@@ -460,6 +508,13 @@ export function useKiosStore(options?: { realtime?: boolean }) {
 
       setMenusState((menusRes.data as DbMenuRow[]).map(mapDbMenu));
       setOrdersState((ordersRes.data as DbOrderRow[]).map(mapDbOrder));
+
+      if (!settingsRes.error && settingsRes.data) {
+        const mapped = mapDbSettings(settingsRes.data as DbSettingsRow);
+        setMaintenanceState(mapped);
+        writeStorage(SETTINGS_KEY, mapped);
+      }
+
       setSyncError(null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Gagal memuat data Supabase.";
@@ -495,6 +550,9 @@ export function useKiosStore(options?: { realtime?: boolean }) {
         .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => {
           void fetchFromSupabase();
         })
+        .on("postgres_changes", { event: "*", schema: "public", table: "app_settings" }, () => {
+          void fetchFromSupabase();
+        })
         .subscribe();
 
       return () => {
@@ -506,9 +564,15 @@ export function useKiosStore(options?: { realtime?: boolean }) {
     const sync = () => {
       setMenusState(readStorage(MENUS_KEY, DEFAULT_MENUS));
       setOrdersState(readStorage(ORDERS_KEY, DEFAULT_ORDERS));
+      setMaintenanceState(readStorage(SETTINGS_KEY, DEFAULT_MAINTENANCE));
     };
     const onStorage = (event: StorageEvent) => {
-      if (event.key === MENUS_KEY || event.key === ORDERS_KEY || event.key === null) {
+      if (
+        event.key === MENUS_KEY ||
+        event.key === ORDERS_KEY ||
+        event.key === SETTINGS_KEY ||
+        event.key === null
+      ) {
         sync();
       }
     };
@@ -773,17 +837,53 @@ export function useKiosStore(options?: { realtime?: boolean }) {
     [fetchFromSupabase, persistOrdersLocal],
   );
 
+  const updateMaintenance = useCallback(
+    async (nextSettings: MaintenanceSettings) => {
+      const normalized: MaintenanceSettings = {
+        enabled: Boolean(nextSettings.enabled),
+        mode: nextSettings.mode === "banner" ? "banner" : "full",
+        message: nextSettings.message.trim() || DEFAULT_MAINTENANCE.message,
+      };
+      setMaintenanceState(normalized);
+      writeStorage(SETTINGS_KEY, normalized);
+
+      if (supabase) {
+        const { error } = await supabase.from("app_settings").upsert(
+          {
+            id: "main",
+            maintenance_enabled: normalized.enabled,
+            maintenance_mode: normalized.mode,
+            maintenance_message: normalized.message,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "id" },
+        );
+        if (error) {
+          throw new Error(
+            error.message.includes("app_settings")
+              ? "Tabel app_settings belum dibuat di Supabase. Jalankan SQL tambahan di Supabase SQL Editor dulu."
+              : error.message,
+          );
+        }
+      }
+    },
+    [],
+  );
+
   const resetDemoData = useCallback(() => {
     if (supabase) return;
     setMenusState(DEFAULT_MENUS);
     setOrdersState(DEFAULT_ORDERS);
+    setMaintenanceState(DEFAULT_MAINTENANCE);
     writeStorage(MENUS_KEY, DEFAULT_MENUS);
     writeStorage(ORDERS_KEY, DEFAULT_ORDERS);
+    writeStorage(SETTINGS_KEY, DEFAULT_MAINTENANCE);
   }, []);
 
   return {
     menus,
     orders,
+    maintenance,
     loading,
     syncError,
     isSupabase: isSupabaseConfigured,
@@ -794,6 +894,7 @@ export function useKiosStore(options?: { realtime?: boolean }) {
     updateOrderPayment,
     toggleOrderCollected,
     deleteOrder,
+    updateMaintenance,
     resetDemoData,
   };
 }

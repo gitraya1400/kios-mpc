@@ -47,6 +47,24 @@ alter table public.orders
   add constraint orders_payment_check
   check (payment in ('Menunggu ACC', 'Lunas', 'Ditolak'));
 
+-- 2b. Tabel Pengaturan Aplikasi (Mode Maintenance untuk halaman utama)
+create table if not exists public.app_settings (
+  id text primary key,
+  maintenance_enabled boolean not null default false,
+  maintenance_mode text not null default 'full' check (maintenance_mode in ('full', 'banner')),
+  maintenance_message text not null default 'Kios MPC sedang dalam pemeliharaan sebentar untuk pembaruan menu dan sistem. Mohon ditunggu ya!',
+  updated_at timestamptz not null default now()
+);
+
+insert into public.app_settings (id, maintenance_enabled, maintenance_mode, maintenance_message)
+values (
+  'main',
+  false,
+  'full',
+  'Kios MPC sedang dalam pemeliharaan sebentar untuk pembaruan menu dan sistem. Mohon ditunggu ya!'
+)
+on conflict (id) do nothing;
+
 -- Sequence untuk Nomor Pesanan otomatis (MPC-001, MPC-002, ...)
 create sequence if not exists public.kios_order_seq start 1;
 
@@ -204,6 +222,7 @@ on conflict (id) do nothing;
 -- 5. Row Level Security (RLS)
 alter table public.menus enable row level security;
 alter table public.orders enable row level security;
+alter table public.app_settings enable row level security;
 
 drop policy if exists "Allow all access menus" on public.menus;
 create policy "Allow all access menus"
@@ -216,6 +235,14 @@ create policy "Allow all access menus"
 drop policy if exists "Allow all access orders" on public.orders;
 create policy "Allow all access orders"
   on public.orders
+  for all
+  to anon, authenticated
+  using (true)
+  with check (true);
+
+drop policy if exists "Allow all access app_settings" on public.app_settings;
+create policy "Allow all access app_settings"
+  on public.app_settings
   for all
   to anon, authenticated
   using (true)
@@ -271,6 +298,13 @@ begin
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'orders'
   ) then
     alter publication supabase_realtime add table public.orders;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'app_settings'
+  ) then
+    alter publication supabase_realtime add table public.app_settings;
   end if;
 end
 $$;

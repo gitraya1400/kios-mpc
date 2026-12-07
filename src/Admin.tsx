@@ -2,21 +2,26 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import mascotSticker from "./assets/maskot-sticker.png";
 import {
   compressImageFile,
+  DISTRIBUTION_LOCATION,
+  DISTRIBUTION_TEXT,
   formatPhoneDisplay,
   formatPrice,
   formatShortPrice,
   formatWhatsAppLink,
   getNextMenuId,
+  MaintenanceMode,
   MenuItem,
   Order,
+  ORDER_PERIOD_TEXT,
   OrderLine,
   PaymentStatus,
   useKiosStore,
 } from "./store/kiosStore";
 import "./admin.css";
 
-type Tab = "orders" | "stock" | "menu";
+type Tab = "orders" | "chat" | "stock" | "menu" | "maintenance";
 type OrderFilter = "all" | "Menunggu ACC" | "Lunas" | "Ditolak" | "pending_pickup";
+type ChatTemplateKey = "acc" | "pickup" | "reject" | "custom";
 
 type AdminProps = {
   onNavigate?: (path: string) => void;
@@ -27,8 +32,10 @@ function Icon({
 }: {
   name:
     | "orders"
+    | "chat"
     | "stock"
     | "menu"
+    | "maintenance"
     | "search"
     | "plus"
     | "minus"
@@ -39,13 +46,20 @@ function Icon({
     | "close"
     | "upload"
     | "check"
-    | "eye";
+    | "eye"
+    | "send";
 }) {
   const paths = {
     orders: (
       <>
         <path d="M7 4h10v16H7z" />
         <path d="M9.5 4V2.5h5V4M10 9h4M10 13h4M10 17h2" />
+      </>
+    ),
+    chat: (
+      <>
+        <path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L4 20l1.1-4.3A8.5 8.5 0 1 1 21 11.5Z" />
+        <path d="M9 10.5h6M9 14h4" />
       </>
     ),
     stock: (
@@ -55,6 +69,11 @@ function Icon({
       </>
     ),
     menu: <path d="M4 5h16v14H4zM8 9h8M8 13h5" />,
+    maintenance: (
+      <>
+        <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.3 2.3-2-2 2.3-2.3Z" />
+      </>
+    ),
     search: <path d="m20 20-4.2-4.2m1.2-5.3a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z" />,
     plus: <path d="M12 5v14M5 12h14" />,
     minus: <path d="M5 12h14" />,
@@ -86,6 +105,7 @@ function Icon({
         <circle cx="12" cy="12" r="3" />
       </>
     ),
+    send: <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z" />,
   };
 
   return (
@@ -99,10 +119,41 @@ function paymentSlug(status: PaymentStatus): string {
   return status.toLowerCase().replace(/\s+/g, "-");
 }
 
+function buildBuyerChatTemplate(order: Order, template: ChatTemplateKey): string {
+  const itemSummary = order.items.map((line) => `${line.qty}× ${line.name}`).join(", ");
+  switch (template) {
+    case "acc":
+      return [
+        `Halo ${order.name}, pembayaran QRIS untuk pesanan *${order.id}* (${itemSummary} · ${formatPrice(order.total)}) di *Kios MPC* sudah kami *ACC (Lunas)* ya! Terima kasih sudah memesan.`,
+        "",
+        "📆 *Periode Pemesanan:*",
+        ORDER_PERIOD_TEXT,
+        "",
+        "📍 *Distribusi:*",
+        `${DISTRIBUTION_TEXT} (${DISTRIBUTION_LOCATION})`,
+        "",
+        `Simpan nomor pesanan *${order.id}* ini untuk ditunjukkan saat pengambilan ya Kak!`,
+      ].join("\n");
+    case "pickup":
+      return [
+        `Halo ${order.name}, pesanan *${order.id}* (${itemSummary}) sudah *SIAP DIAMBIL* di stand *Kios MPC ${DISTRIBUTION_LOCATION}* ya!`,
+        "",
+        `📍 *Distribusi:* ${DISTRIBUTION_TEXT}`,
+        `Silakan langsung merapat dan tunjukkan nomor pesanan *${order.id}* ini.`,
+      ].join("\n");
+    case "reject":
+      return `Halo ${order.name}, mohon maaf bukti SS pembayaran QRIS untuk pesanan *${order.id}* (Total ${formatPrice(order.total)}) belum sesuai atau kurang jelas. Mohon kirim ulang bukti transfernya di chat ini ya Kak, terima kasih!`;
+    case "custom":
+    default:
+      return `Halo ${order.name}, saya dari panitia *Kios MPC* terkait pesanan *${order.id}* (${itemSummary}). `;
+  }
+}
+
 export default function Admin({ onNavigate }: AdminProps) {
   const {
     menus,
     orders,
+    maintenance,
     loading,
     syncError,
     isSupabase,
@@ -113,8 +164,9 @@ export default function Admin({ onNavigate }: AdminProps) {
     updateOrderPayment,
     toggleOrderCollected,
     deleteOrder,
+    updateMaintenance,
     resetDemoData,
-  } = useKiosStore();
+  } = useKiosStore({ realtime: true });
 
   const [activeTab, setActiveTab] = useState<Tab>("orders");
   const [search, setSearch] = useState("");
@@ -129,6 +181,28 @@ export default function Admin({ onNavigate }: AdminProps) {
     () => orders.find((o) => o.id === proofOrderId) ?? null,
     [orders, proofOrderId],
   );
+
+  // Chat WhatsApp tab state
+  const [chatSearch, setChatSearch] = useState("");
+  const [selectedChatOrderId, setSelectedChatOrderId] = useState<string>("");
+  const [chatMessage, setChatMessage] = useState("");
+  const [manualChatPhone, setManualChatPhone] = useState("");
+  const [manualChatText, setManualChatText] = useState(
+    "Halo Kak, saya dari panitia Kios MPC Polstat STIS. ",
+  );
+
+  // Maintenance tab draft state
+  const [maintEnabled, setMaintEnabled] = useState<boolean>(maintenance.enabled);
+  const [maintMode, setMaintMode] = useState<MaintenanceMode>(maintenance.mode);
+  const [maintMessage, setMaintMessage] = useState<string>(maintenance.message);
+  const [savingMaintenance, setSavingMaintenance] = useState(false);
+  const [maintError, setMaintError] = useState("");
+
+  useEffect(() => {
+    setMaintEnabled(maintenance.enabled);
+    setMaintMode(maintenance.mode);
+    setMaintMessage(maintenance.message);
+  }, [maintenance.enabled, maintenance.mode, maintenance.message]);
 
   // Create / edit menu form state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -195,6 +269,49 @@ export default function Admin({ onNavigate }: AdminProps) {
     });
   }, [orders, search, orderFilter]);
 
+  const chatOrderList = useMemo(() => {
+    const query = chatSearch.toLowerCase().trim();
+    if (!query) return orders;
+    return orders.filter((order) =>
+      [order.id, order.name, order.nim, order.className, order.phone]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
+    );
+  }, [orders, chatSearch]);
+
+  const selectedChatOrder = useMemo(
+    () => orders.find((o) => o.id === selectedChatOrderId) ?? chatOrderList[0] ?? null,
+    [orders, selectedChatOrderId, chatOrderList],
+  );
+
+  // Initialize chat message when selecting an order for the first time
+  useEffect(() => {
+    if (selectedChatOrder && !chatMessage) {
+      const smartTemplate: ChatTemplateKey =
+        selectedChatOrder.payment === "Lunas"
+          ? "pickup"
+          : selectedChatOrder.payment === "Ditolak"
+            ? "reject"
+            : "acc";
+      setChatMessage(buildBuyerChatTemplate(selectedChatOrder, smartTemplate));
+    }
+  }, [selectedChatOrder, chatMessage]);
+
+  const openChatForOrder = (order: Order, preferredTemplate?: ChatTemplateKey) => {
+    const tpl: ChatTemplateKey =
+      preferredTemplate ??
+      (order.payment === "Lunas"
+        ? "pickup"
+        : order.payment === "Ditolak"
+          ? "reject"
+          : "acc");
+    setSelectedChatOrderId(order.id);
+    setChatMessage(buildBuyerChatTemplate(order, tpl));
+    setProofOrderId(null);
+    setActiveTab("chat");
+  };
+
   const pendingAccCount = orders.filter((order) => order.payment === "Menunggu ACC").length;
   const paidCount = orders.filter((order) => order.payment === "Lunas").length;
   const collectedCount = orders.filter((order) => order.collected).length;
@@ -212,6 +329,33 @@ export default function Admin({ onNavigate }: AdminProps) {
   const handleRejectOrder = async (order: Order) => {
     await updateOrderPayment(order.id, "Ditolak");
     showToast(`Pembayaran ${order.id} (${order.name}) ditandai Ditolak.`);
+  };
+
+  const handleSaveMaintenance = async (event: FormEvent) => {
+    event.preventDefault();
+    if (savingMaintenance) return;
+    setSavingMaintenance(true);
+    setMaintError("");
+    try {
+      await updateMaintenance({
+        enabled: maintEnabled,
+        mode: maintMode,
+        message: maintMessage,
+      });
+      showToast(
+        maintEnabled
+          ? maintMode === "full"
+            ? "Mode Maintenance Penuh AKTIF di halaman utama!"
+            : "Banner Info Maintenance AKTIF di halaman utama!"
+          : "Mode Maintenance dimatikan. Halaman utama kembali normal.",
+      );
+    } catch (err) {
+      setMaintError(
+        err instanceof Error ? err.message : "Gagal menyimpan pengaturan maintenance.",
+      );
+    } finally {
+      setSavingMaintenance(false);
+    }
   };
 
   const handleImageFile = async (file?: File) => {
@@ -360,6 +504,12 @@ export default function Admin({ onNavigate }: AdminProps) {
       description:
         "Cek bukti SS pembayaran QRIS, ACC pesanan menjadi Lunas, dan pantau pengambilan bazaar.",
     },
+    chat: {
+      eyebrow: "Komunikasi pembeli",
+      title: "Chat WhatsApp",
+      description:
+        "Hubungi pemesan langsung via WhatsApp dengan template konfirmasi ACC, siap ambil, atau pesan bebas.",
+    },
     stock: {
       eyebrow: "Persediaan hari ini",
       title: "Stok Menu",
@@ -369,6 +519,12 @@ export default function Admin({ onNavigate }: AdminProps) {
       eyebrow: "Katalog produk",
       title: editingId ? "Edit Menu" : "Buat Menu",
       description: "Tambahkan menu baru beserta penjelasan, harga, stok awal, dan foto produk.",
+    },
+    maintenance: {
+      eyebrow: "Status halaman utama",
+      title: "Mode Maintenance",
+      description:
+        "Tampilkan pengumuman maintenance atau kunci sementara halaman utama saat sedang update.",
     },
   };
 
@@ -395,6 +551,14 @@ export default function Admin({ onNavigate }: AdminProps) {
           </button>
           <button
             type="button"
+            className={activeTab === "chat" ? "active" : ""}
+            onClick={() => setActiveTab("chat")}
+          >
+            <Icon name="chat" />
+            <span>Chat WA</span>
+          </button>
+          <button
+            type="button"
             className={activeTab === "stock" ? "active" : ""}
             onClick={() => setActiveTab("stock")}
           >
@@ -409,6 +573,15 @@ export default function Admin({ onNavigate }: AdminProps) {
           >
             <Icon name="menu" />
             <span>Buat Menu</span>
+          </button>
+          <button
+            type="button"
+            className={activeTab === "maintenance" ? "active" : ""}
+            onClick={() => setActiveTab("maintenance")}
+          >
+            <Icon name="maintenance" />
+            <span>Maintenance</span>
+            {maintenance.enabled && <b className="nav-badge-alert">ON</b>}
           </button>
         </nav>
 
@@ -467,8 +640,8 @@ export default function Admin({ onNavigate }: AdminProps) {
             <>Error sinkronisasi Supabase: {syncError}</>
           ) : isSupabase ? (
             <>
-              Terhubung ke database <strong>Supabase</strong>. Semua pesanan, SS QRIS, dan
-              perubahan stok langsung sinkron ke seluruh perangkat.
+              Terhubung ke database <strong>Supabase</strong>. Semua pesanan, SS QRIS, maintenance,
+              dan stok langsung sinkron ke seluruh perangkat.
             </>
           ) : (
             <>
@@ -477,6 +650,21 @@ export default function Admin({ onNavigate }: AdminProps) {
             </>
           )}
         </div>
+
+        {maintenance.enabled && activeTab !== "maintenance" && (
+          <div className="admin-maint-alert">
+            <div>
+              <strong>
+                Mode Maintenance sedang AKTIF (
+                {maintenance.mode === "full" ? "Kunci Halaman Penuh" : "Banner Pengumuman"})
+              </strong>
+              <p>{maintenance.message}</p>
+            </div>
+            <button type="button" onClick={() => setActiveTab("maintenance")}>
+              Atur Maintenance
+            </button>
+          </div>
+        )}
 
         {activeTab === "orders" && (
           <>
@@ -571,7 +759,7 @@ export default function Admin({ onNavigate }: AdminProps) {
                           <th>Bukti QRIS</th>
                           <th>Status Pembayaran</th>
                           <th>Sudah Ambil</th>
-                          <th aria-label="Aksi"></th>
+                          <th>Aksi</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -591,14 +779,13 @@ export default function Admin({ onNavigate }: AdminProps) {
                             </td>
                             <td>
                               {order.phone && order.phone !== "-" ? (
-                                <a
-                                  className="phone-link"
-                                  href={formatWhatsAppLink(order.phone)}
-                                  target="_blank"
-                                  rel="noreferrer"
+                                <button
+                                  type="button"
+                                  className="phone-link-btn"
+                                  onClick={() => openChatForOrder(order)}
                                 >
                                   {formatPhoneDisplay(order.phone)}
-                                </a>
+                                </button>
                               ) : (
                                 "-"
                               )}
@@ -670,20 +857,35 @@ export default function Admin({ onNavigate }: AdminProps) {
                               </label>
                             </td>
                             <td>
-                              <button
-                                type="button"
-                                className="icon-danger-btn"
-                                title={`Hapus pesanan ${order.id}`}
-                                aria-label={`Hapus pesanan ${order.id}`}
-                                onClick={() => {
-                                  if (window.confirm(`Hapus pesanan ${order.id} (${order.name})?`)) {
-                                    void deleteOrder(order.id);
-                                    showToast(`Pesanan ${order.id} dihapus.`);
-                                  }
-                                }}
-                              >
-                                <Icon name="trash" />
-                              </button>
+                              <div className="row-actions">
+                                {order.phone && order.phone !== "-" && (
+                                  <button
+                                    type="button"
+                                    className="wa-chat-mini-btn"
+                                    title={`Chat WA ${order.name}`}
+                                    onClick={() => openChatForOrder(order)}
+                                  >
+                                    <Icon name="chat" />
+                                    <span>WA</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="icon-danger-btn"
+                                  title={`Hapus pesanan ${order.id}`}
+                                  aria-label={`Hapus pesanan ${order.id}`}
+                                  onClick={() => {
+                                    if (
+                                      window.confirm(`Hapus pesanan ${order.id} (${order.name})?`)
+                                    ) {
+                                      void deleteOrder(order.id);
+                                      showToast(`Pesanan ${order.id} dihapus.`);
+                                    }
+                                  }}
+                                >
+                                  <Icon name="trash" />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -703,35 +905,36 @@ export default function Admin({ onNavigate }: AdminProps) {
                               NIM {order.nim} · Kelas {order.className}
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            className="icon-danger-btn"
-                            aria-label={`Hapus pesanan ${order.id}`}
-                            onClick={() => {
-                              if (window.confirm(`Hapus pesanan ${order.id} (${order.name})?`)) {
-                                void deleteOrder(order.id);
-                                showToast(`Pesanan ${order.id} dihapus.`);
-                              }
-                            }}
-                          >
-                            <Icon name="trash" />
-                          </button>
+                          <div className="row-actions">
+                            {order.phone && order.phone !== "-" && (
+                              <button
+                                type="button"
+                                className="wa-chat-mini-btn"
+                                onClick={() => openChatForOrder(order)}
+                              >
+                                <Icon name="chat" />
+                                <span>Chat WA</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="icon-danger-btn"
+                              aria-label={`Hapus pesanan ${order.id}`}
+                              onClick={() => {
+                                if (window.confirm(`Hapus pesanan ${order.id} (${order.name})?`)) {
+                                  void deleteOrder(order.id);
+                                  showToast(`Pesanan ${order.id} dihapus.`);
+                                }
+                              }}
+                            >
+                              <Icon name="trash" />
+                            </button>
+                          </div>
                         </div>
 
                         <div className="mobile-order-card__wa">
                           <span>No. WA:</span>
-                          {order.phone && order.phone !== "-" ? (
-                            <a
-                              className="phone-link"
-                              href={formatWhatsAppLink(order.phone)}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              {formatPhoneDisplay(order.phone)}
-                            </a>
-                          ) : (
-                            <span>-</span>
-                          )}
+                          <span>{order.phone ? formatPhoneDisplay(order.phone) : "-"}</span>
                         </div>
 
                         <div className="mobile-order-card__items">
@@ -804,6 +1007,208 @@ export default function Admin({ onNavigate }: AdminProps) {
               )}
             </section>
           </>
+        )}
+
+        {/* Chat WhatsApp Tab */}
+        {activeTab === "chat" && (
+          <div className="chat-admin-layout">
+            <section className="admin-panel chat-contacts-panel">
+              <div className="chat-contacts__head">
+                <h2>Pilih Pemesan</h2>
+                <label className="admin-search chat-search">
+                  <Icon name="search" />
+                  <input
+                    type="search"
+                    value={chatSearch}
+                    onChange={(e) => setChatSearch(e.target.value)}
+                    placeholder="Cari nama, ID, kelas, WA..."
+                  />
+                </label>
+              </div>
+              <div className="chat-contacts__list">
+                {chatOrderList.length === 0 ? (
+                  <div className="admin-empty">
+                    <p>Belum ada kontak pemesan yang cocok.</p>
+                  </div>
+                ) : (
+                  chatOrderList.map((order) => {
+                    const isSelected = selectedChatOrder?.id === order.id;
+                    return (
+                      <button
+                        key={order.id}
+                        type="button"
+                        className={`chat-contact-item ${isSelected ? "active" : ""}`}
+                        onClick={() => openChatForOrder(order)}
+                      >
+                        <div className="chat-contact-item__top">
+                          <strong className="order-id">{order.id}</strong>
+                          <span
+                            className={`payment-pill payment--${paymentSlug(order.payment)}`}
+                          >
+                            {order.payment === "Lunas" ? "Lunas" : order.payment}
+                          </span>
+                        </div>
+                        <h3>{order.name}</h3>
+                        <p>
+                          {order.className} · {formatPhoneDisplay(order.phone)}
+                        </p>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            <div className="chat-composer-column">
+              <section className="admin-panel chat-composer-panel">
+                {selectedChatOrder ? (
+                  <>
+                    <div className="chat-composer__header">
+                      <div>
+                        <strong className="order-id">{selectedChatOrder.id}</strong>
+                        <h2>{selectedChatOrder.name}</h2>
+                        <span>
+                          NIM {selectedChatOrder.nim} · Kelas {selectedChatOrder.className} · WA{" "}
+                          {formatPhoneDisplay(selectedChatOrder.phone)}
+                        </span>
+                      </div>
+                      <span
+                        className={`payment-pill payment--${paymentSlug(selectedChatOrder.payment)}`}
+                      >
+                        {selectedChatOrder.payment === "Lunas"
+                          ? "Lunas (ACC)"
+                          : selectedChatOrder.payment}
+                      </span>
+                    </div>
+
+                    <div className="chat-order-summary">
+                      {selectedChatOrder.items.map((line, i) => (
+                        <span key={`${line.menuId}-${i}`}>
+                          {line.qty}× {line.name}
+                        </span>
+                      ))}
+                      <strong>Total: {formatPrice(selectedChatOrder.total)}</strong>
+                    </div>
+
+                    <div className="chat-templates">
+                      <span>Template Pesan Cepat</span>
+                      <div className="chat-template-chips">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setChatMessage(buildBuyerChatTemplate(selectedChatOrder, "acc"))
+                          }
+                        >
+                          Konfirmasi ACC Lunas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setChatMessage(buildBuyerChatTemplate(selectedChatOrder, "pickup"))
+                          }
+                        >
+                          Pesanan Siap Diambil
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setChatMessage(buildBuyerChatTemplate(selectedChatOrder, "reject"))
+                          }
+                        >
+                          Minta Ulang SS QRIS
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setChatMessage(buildBuyerChatTemplate(selectedChatOrder, "custom"))
+                          }
+                        >
+                          Sapaan Bebas
+                        </button>
+                      </div>
+                    </div>
+
+                    <label className="chat-message-box">
+                      <span>Isi Pesan WhatsApp (bisa diedit bebas)</span>
+                      <textarea
+                        rows={5}
+                        value={chatMessage}
+                        onChange={(e) => setChatMessage(e.target.value)}
+                        placeholder="Tulis pesan untuk pemesan..."
+                      />
+                    </label>
+
+                    <div className="chat-composer__actions">
+                      <a
+                        className="wa-send-btn"
+                        href={formatWhatsAppLink(selectedChatOrder.phone, chatMessage)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <Icon name="send" />
+                        <span>Kirim Chat via WhatsApp</span>
+                      </a>
+                      <a
+                        className="wa-direct-link"
+                        href={formatWhatsAppLink(selectedChatOrder.phone)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Buka Chat Kosong
+                      </a>
+                    </div>
+                  </>
+                ) : (
+                  <div className="admin-empty">
+                    <p>Pilih salah satu pemesan di samping untuk mulai chat WhatsApp.</p>
+                  </div>
+                )}
+              </section>
+
+              <section className="admin-panel chat-manual-panel">
+                <div className="admin-panel__heading">
+                  <span>Nomor lain</span>
+                  <h2>Chat Nomor WhatsApp Manual</h2>
+                  <p>Ketik nomor WA siapa pun tanpa harus menyimpan kontaknya dulu.</p>
+                </div>
+                <div className="chat-manual-grid">
+                  <label>
+                    <span>Nomor WhatsApp</span>
+                    <input
+                      type="tel"
+                      value={manualChatPhone}
+                      onChange={(e) => setManualChatPhone(e.target.value)}
+                      placeholder="Contoh: 081234567890"
+                    />
+                  </label>
+                  <label>
+                    <span>Pesan</span>
+                    <input
+                      value={manualChatText}
+                      onChange={(e) => setManualChatText(e.target.value)}
+                      placeholder="Tulis pesan..."
+                    />
+                  </label>
+                </div>
+                <a
+                  className={`wa-send-btn ${!manualChatPhone.trim() ? "is-disabled" : ""}`}
+                  href={
+                    manualChatPhone.trim()
+                      ? formatWhatsAppLink(manualChatPhone, manualChatText)
+                      : undefined
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => {
+                    if (!manualChatPhone.trim()) e.preventDefault();
+                  }}
+                >
+                  <Icon name="send" />
+                  <span>Buka WhatsApp Nomor Ini</span>
+                </a>
+              </section>
+            </div>
+          </div>
         )}
 
         {activeTab === "stock" && (
@@ -1157,6 +1562,150 @@ export default function Admin({ onNavigate }: AdminProps) {
             </aside>
           </div>
         )}
+
+        {/* Maintenance Control Tab */}
+        {activeTab === "maintenance" && (
+          <div className="maint-admin-layout">
+            <section className="admin-panel maint-form-panel">
+              <div className="admin-panel__heading">
+                <span>Kontrol halaman utama</span>
+                <h2>Pengaturan Mode Maintenance</h2>
+                <p>
+                  Aktifkan saat panitia sedang memperbarui menu, menutup kloter PO sementara, atau
+                  perbaikan sistem.
+                </p>
+              </div>
+
+              <form className="maint-form" onSubmit={handleSaveMaintenance}>
+                <label className={`maint-toggle-card ${maintEnabled ? "is-on" : ""}`}>
+                  <div>
+                    <strong>Status Maintenance Halaman Utama</strong>
+                    <small>
+                      {maintEnabled
+                        ? "AKTIF — Pengunjung melihat informasi maintenance"
+                        : "NONAKTIF — Toko buka dan menerima pesanan normal"}
+                    </small>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={maintEnabled}
+                    onChange={(e) => setMaintEnabled(e.target.checked)}
+                  />
+                </label>
+
+                <div className="maint-mode-group">
+                  <span>Pilih Jenis Tampilan di Halaman Utama</span>
+                  <div className="maint-mode-options">
+                    <button
+                      type="button"
+                      className={maintMode === "full" ? "active" : ""}
+                      onClick={() => setMaintMode("full")}
+                    >
+                      <strong>Kunci Halaman Penuh</strong>
+                      <small>
+                        Tampilkan layar Maintenance penuh + tombol WA Kak Difa (pembeli tidak bisa
+                        order dulu).
+                      </small>
+                    </button>
+                    <button
+                      type="button"
+                      className={maintMode === "banner" ? "active" : ""}
+                      onClick={() => setMaintMode("banner")}
+                    >
+                      <strong>Banner Pengumuman Saja</strong>
+                      <small>
+                        Tampilkan bar info maintenance di bagian atas web, pembeli masih bisa lihat
+                        menu.
+                      </small>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="chat-templates">
+                  <span>Preset Pesan Cepat</span>
+                  <div className="chat-template-chips">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMaintMessage(
+                          "Kios MPC sedang dalam pemeliharaan sebentar untuk pembaruan menu dan sistem. Mohon ditunggu ya!",
+                        )
+                      }
+                    >
+                      Pemeliharaan Sistem
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMaintMessage(
+                          "Pre-Order Kios MPC kloter ini sedang ditutup sementara untuk rekap produksi. Pantau terus info kloter berikutnya ya!",
+                        )
+                      }
+                    >
+                      Tutup PO Sementara
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMaintMessage(
+                          "Sedang update stok & tambah menu baru! Web akan kembali normal dalam beberapa menit.",
+                        )
+                      }
+                    >
+                      Update Stok & Menu
+                    </button>
+                  </div>
+                </div>
+
+                <label className="chat-message-box">
+                  <span>Pesan Maintenance untuk User</span>
+                  <textarea
+                    rows={4}
+                    required
+                    value={maintMessage}
+                    onChange={(e) => setMaintMessage(e.target.value)}
+                    placeholder="Tulis informasi yang akan tampil ke pengunjung..."
+                  />
+                </label>
+
+                {maintError && <p className="form-error">{maintError}</p>}
+
+                <button className="save-menu" type="submit" disabled={savingMaintenance}>
+                  <Icon name="check" />
+                  {savingMaintenance ? "Menyimpan..." : "Simpan & Terapkan ke Halaman Utama"}
+                </button>
+              </form>
+            </section>
+
+            <aside className="admin-panel maint-preview-panel">
+              <span>Pratinjau di Halaman Utama</span>
+              {!maintEnabled ? (
+                <div className="maint-preview-off">
+                  <strong>Toko Berjalan Normal</strong>
+                  <p>
+                    Mode maintenance sedang nonaktif. Pembeli dapat melihat menu dan melakukan
+                    checkout seperti biasa.
+                  </p>
+                </div>
+              ) : maintMode === "banner" ? (
+                <div className="maint-preview-banner">
+                  <div>
+                    <span>INFO MAINTENANCE</span>
+                    <p>{maintMessage}</p>
+                  </div>
+                  <small>Menu tetap tampil normal di bawah banner ini.</small>
+                </div>
+              ) : (
+                <div className="maint-preview-full">
+                  <img src={mascotSticker} alt="Maskot Kios MPC" />
+                  <span>SEDANG MAINTENANCE</span>
+                  <h3>Kios MPC Lagi Beres-Beres Sebentar</h3>
+                  <p>{maintMessage}</p>
+                </div>
+              )}
+            </aside>
+          </div>
+        )}
       </main>
 
       {/* QRIS Payment Proof Preview & ACC Modal */}
@@ -1221,6 +1770,16 @@ export default function Admin({ onNavigate }: AdminProps) {
                 >
                   Tolak Bukti
                 </button>
+                {proofOrder.phone && proofOrder.phone !== "-" && (
+                  <button
+                    type="button"
+                    className="proof-wa-btn"
+                    onClick={() => openChatForOrder(proofOrder, "reject")}
+                  >
+                    <Icon name="chat" />
+                    <span>Chat WA</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="proof-acc-btn"
@@ -1230,7 +1789,7 @@ export default function Admin({ onNavigate }: AdminProps) {
                   }}
                 >
                   <Icon name="check" />
-                  <span>ACC Pembayaran (Lunas)</span>
+                  <span>ACC (Lunas)</span>
                 </button>
               </div>
             </div>
