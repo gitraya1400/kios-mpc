@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import mascotSticker from "./assets/maskot-sticker.png";
+import mpcLogo from "./assets/mpc-logo.png";
 import {
   compressImageFile,
   DISTRIBUTION_LOCATION,
@@ -532,7 +533,7 @@ export default function Admin({ onNavigate }: AdminProps) {
     <div className="admin-shell">
       <aside className="admin-sidebar">
         <a className="admin-brand" href="/" onClick={goStore}>
-          <img src={mascotSticker} alt="Maskot Kios MPC" />
+          <img src={mpcLogo} alt="Logo MPC" />
           <div>
             <strong>Kios MPC</strong>
             <span>Admin Bazaar</span>
