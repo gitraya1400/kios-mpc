@@ -1,0 +1,12 @@
+{
+  "title": "Kios MPC — Pre-Order Bazaar",
+  "language": "id",
+  "description": "Pre-order jajanan khas Timur di Kios MPC Polstat STIS. Pilih menu, atur jumlah pesanan, cek keranjang maskot, dan checkout langsung via WhatsApp.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
