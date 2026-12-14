@@ -495,6 +495,186 @@
   cursor: default;
 }
 
+.admin-excel-btn {
+  display: inline-flex;
+  height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 10px;
+  background: #1d6f42;
+  color: #fff;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 0 15px;
+  transition: background 150ms ease;
+  white-space: nowrap;
+}
+
+.admin-excel-btn:hover:not(:disabled) {
+  background: #155632;
+}
+
+.admin-excel-btn:disabled {
+  background: #b8cfc2;
+  cursor: default;
+}
+
+.admin-excel-btn--lg {
+  height: 46px;
+  padding: 0 20px;
+  font-size: 13.5px;
+}
+
+/* Rekap & Export Excel Tab */
+.recap-controls-panel {
+  padding: 20px 22px;
+}
+
+.recap-controls__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.1fr;
+  gap: 14px;
+  align-items: end;
+}
+
+.recap-controls__grid > label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.recap-controls__grid > label > span {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #51443c;
+}
+
+.recap-controls__grid select {
+  height: 42px;
+  border: 1px solid #ded7ce;
+  border-radius: 10px;
+  background: #fdfcf9;
+  color: var(--admin-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 0 12px;
+}
+
+.recap-controls__grid > label.recap-sheet-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  border: 1px solid var(--admin-line);
+  border-radius: 10px;
+  background: #faf7f2;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.recap-sheet-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: #1d6f42;
+  flex: none;
+}
+
+.recap-sheet-check strong {
+  display: block;
+  font-size: 12px;
+  color: var(--admin-brown);
+}
+
+.recap-sheet-check small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--admin-muted);
+}
+
+.recap-controls__foot {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--admin-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.recap-sheets-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--admin-muted);
+}
+
+.recap-sheets-pills b {
+  border: 1px solid #d5e7dc;
+  border-radius: 999px;
+  background: #eef8f2;
+  color: #1d6b42;
+  font-size: 11px;
+  padding: 4px 10px;
+}
+
+.recap-menu-table {
+  min-width: 900px;
+}
+
+.recap-orders-table {
+  min-width: 1080px;
+}
+
+.recap-class-table {
+  min-width: 820px;
+}
+
+.recap-qty-badge {
+  display: inline-grid;
+  min-width: 34px;
+  height: 28px;
+  place-items: center;
+  border-radius: 8px;
+  background: #f4f0ea;
+  color: #6b5e56;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 0 8px;
+}
+
+.recap-qty-badge--lunas {
+  background: #eaf8f0;
+  color: #1f6b43;
+}
+
+.recap-qty-badge--pending {
+  background: #fff7df;
+  color: #875b10;
+}
+
+.recap-money {
+  color: var(--admin-burnt);
+  white-space: nowrap;
+}
+
+.recap-time-cell {
+  font-size: 11.5px;
+  color: var(--admin-muted);
+  white-space: nowrap;
+}
+
+.recap-total-row td {
+  background: #f7efe2;
+  color: var(--admin-brown);
+  font-weight: 800;
+  border-top: 2px solid #d8c2a6;
+}
+
 .admin-filter-row {
   display: flex;
   align-items: center;
@@ -2050,7 +2230,8 @@
 
   .menu-admin-layout,
   .chat-admin-layout,
-  .maint-admin-layout {
+  .maint-admin-layout,
+  .recap-controls__grid {
     grid-template-columns: 1fr;
   }
 }
@@ -2064,7 +2245,7 @@
     inset: auto 0 0;
     width: 100%;
     height: 68px;
-    padding: 6px 6px;
+    padding: 6px 4px;
     border-top: 1px solid rgba(255, 255, 255, 0.12);
   }
 
@@ -2075,8 +2256,8 @@
 
   .admin-sidebar nav {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 4px;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 2px;
     border: 0;
     padding: 0;
   }
@@ -2086,12 +2267,12 @@
     justify-content: center;
     flex-direction: column;
     gap: 3px;
-    padding: 4px 2px;
+    padding: 4px 1px;
   }
 
   .admin-sidebar nav button span {
     flex: none;
-    font-size: 9.5px;
+    font-size: 8.8px;
     text-align: center;
   }
 
@@ -2180,11 +2361,82 @@
   }
 
   .mobile-order-card,
-  .mobile-stock-card {
+  .mobile-stock-card,
+  .mobile-recap-card {
     border: 1px solid var(--admin-line);
     border-radius: 14px;
     background: #fffdf9;
     padding: 14px;
+  }
+
+  .mobile-recap-card__top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .mobile-recap-card__top h3 {
+    margin-top: 2px;
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--admin-brown);
+  }
+
+  .mobile-recap-card__top small {
+    font-size: 11.5px;
+    color: var(--admin-muted);
+  }
+
+  .mobile-recap-card__qty {
+    text-align: right;
+    border-radius: 10px;
+    background: #f5ece0;
+    padding: 6px 10px;
+    min-width: 56px;
+  }
+
+  .mobile-recap-card__qty strong {
+    display: block;
+    font-size: 18px;
+    line-height: 1.1;
+    color: var(--admin-brown);
+  }
+
+  .mobile-recap-card__qty span {
+    font-size: 10px;
+    color: var(--admin-muted);
+  }
+
+  .mobile-recap-card__breakdown {
+    margin-top: 9px;
+    font-size: 12px;
+    color: #54463e;
+    line-height: 1.5;
+  }
+
+  .mobile-recap-card__foot {
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px dashed #e5dbd0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--admin-muted);
+  }
+
+  .mobile-recap-card__foot strong {
+    color: var(--admin-burnt);
+    font-size: 13.5px;
+  }
+
+  .recap-controls-panel {
+    padding: 16px;
+  }
+
+  .admin-excel-btn--lg {
+    width: 100%;
   }
 
   .mobile-order-card__top {

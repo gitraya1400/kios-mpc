@@ -18,9 +18,17 @@ import {
   PaymentStatus,
   useKiosStore,
 } from "./store/kiosStore";
+import {
+  buildRecapData,
+  exportRecapToExcel,
+  formatOrderTimestamp,
+  RECAP_SCOPE_LABELS,
+  RecapScope,
+  RecapSort,
+} from "./utils/recapExport";
 import "./admin.css";
 
-type Tab = "orders" | "chat" | "stock" | "menu" | "maintenance";
+type Tab = "orders" | "recap" | "chat" | "stock" | "menu" | "maintenance";
 type OrderFilter = "all" | "Menunggu ACC" | "Lunas" | "Ditolak" | "pending_pickup";
 type ChatTemplateKey = "acc" | "pickup" | "reject" | "custom";
 
@@ -33,6 +41,7 @@ function Icon({
 }: {
   name:
     | "orders"
+    | "recap"
     | "chat"
     | "stock"
     | "menu"
@@ -46,6 +55,7 @@ function Icon({
     | "reset"
     | "close"
     | "upload"
+    | "download"
     | "check"
     | "eye"
     | "send"
@@ -57,6 +67,12 @@ function Icon({
       <>
         <path d="M7 4h10v16H7z" />
         <path d="M9.5 4V2.5h5V4M10 9h4M10 13h4M10 17h2" />
+      </>
+    ),
+    recap: (
+      <>
+        <path d="M4 5h16v14H4z" />
+        <path d="M4 10h16M10 5v14" />
       </>
     ),
     chat: (
@@ -98,6 +114,12 @@ function Icon({
     upload: (
       <>
         <path d="M12 16V5m0 0-4 4m4-4 4 4" />
+        <path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" />
+      </>
+    ),
+    download: (
+      <>
+        <path d="M12 4v11m0 0-4-4m4 4 4-4" />
         <path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" />
       </>
     ),
@@ -196,6 +218,12 @@ export default function Admin({ onNavigate }: AdminProps) {
   const [manualChatText, setManualChatText] = useState(
     "Halo Kak, saya dari panitia Kios MPC Polstat STIS. ",
   );
+
+  // Recap & Excel export state
+  const [recapScope, setRecapScope] = useState<RecapScope>("valid");
+  const [recapSort, setRecapSort] = useState<RecapSort>("order");
+  const [includeClassSheet, setIncludeClassSheet] = useState<boolean>(true);
+  const [exportingExcel, setExportingExcel] = useState<boolean>(false);
 
   // Maintenance tab draft state
   const [maintEnabled, setMaintEnabled] = useState<boolean>(maintenance.enabled);
@@ -531,12 +559,40 @@ export default function Admin({ onNavigate }: AdminProps) {
     0,
   );
 
+  const recapData = useMemo(
+    () => buildRecapData(orders, menus, { scope: recapScope, sort: recapSort }),
+    [orders, menus, recapScope, recapSort],
+  );
+
+  const handleExportExcel = async () => {
+    if (exportingExcel) return;
+    if (recapData.orders.length === 0) {
+      showToast("Belum ada pesanan yang sesuai filter untuk diekspor.");
+      return;
+    }
+    setExportingExcel(true);
+    try {
+      const fileName = await exportRecapToExcel(recapData, { includeClassSheet });
+      showToast(`File ${fileName} berhasil diunduh!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Gagal membuat file Excel.");
+    } finally {
+      setExportingExcel(false);
+    }
+  };
+
   const titles: Record<Tab, { eyebrow: string; title: string; description: string }> = {
     orders: {
       eyebrow: "Manajemen transaksi · Wajib Lunas QRIS",
       title: "List Pesanan",
       description:
         "Cek bukti SS pembayaran QRIS, ACC pesanan menjadi Lunas, dan pantau pengambilan bazaar.",
+    },
+    recap: {
+      eyebrow: "Laporan produksi & bendahara",
+      title: "Rekap & Export Excel",
+      description:
+        "Ringkasan pesanan (tanpa foto SS), total porsi per menu, dan distribusi per kelas siap ekspor ke .xlsx.",
     },
     chat: {
       eyebrow: "Komunikasi pembeli",
@@ -580,8 +636,16 @@ export default function Admin({ onNavigate }: AdminProps) {
             onClick={() => setActiveTab("orders")}
           >
             <Icon name="orders" />
-            <span>List Pesanan</span>
+            <span>Pesanan</span>
             <b>{pendingAccCount > 0 ? `${pendingAccCount} ACC` : orders.length}</b>
+          </button>
+          <button
+            type="button"
+            className={activeTab === "recap" ? "active" : ""}
+            onClick={() => setActiveTab("recap")}
+          >
+            <Icon name="recap" />
+            <span>Rekap</span>
           </button>
           <button
             type="button"
@@ -741,6 +805,15 @@ export default function Admin({ onNavigate }: AdminProps) {
                       placeholder="Cari ID, nama, NIM, kelas, WA..."
                     />
                   </label>
+                  <button
+                    type="button"
+                    className="admin-excel-btn"
+                    disabled={exportingExcel || recapData.orders.length === 0}
+                    onClick={() => void handleExportExcel()}
+                  >
+                    <Icon name="download" />
+                    <span>{exportingExcel ? "Menyiapkan..." : "Export Excel"}</span>
+                  </button>
                   <button
                     type="button"
                     className="admin-primary-btn"
@@ -1040,6 +1113,416 @@ export default function Admin({ onNavigate }: AdminProps) {
                 </>
               )}
             </section>
+          </>
+        )}
+
+        {/* Rekap & Export Excel Tab */}
+        {activeTab === "recap" && (
+          <>
+            <section className="admin-stats admin-stats--4">
+              <article>
+                <span>Pesanan Direkap</span>
+                <strong>{recapData.totals.orderCount}</strong>
+                <small>
+                  {recapData.totals.lunasCount} Lunas · {recapData.totals.pendingCount} Menunggu ACC
+                </small>
+              </article>
+              <article>
+                <span>Total Porsi Produksi</span>
+                <strong>{recapData.totals.totalPortions}</strong>
+                <small>
+                  {recapData.totals.lunasPortions} porsi Lunas · {recapData.totals.pendingPortions}{" "}
+                  pending
+                </small>
+              </article>
+              <article>
+                <span>Omzet Lunas (ACC)</span>
+                <strong>{formatPrice(recapData.totals.lunasRevenue)}</strong>
+                <small>Pembayaran sudah diverifikasi</small>
+              </article>
+              <article className={recapData.totals.pendingRevenue > 0 ? "stat-highlight" : ""}>
+                <span>Total Nilai Rekap</span>
+                <strong>{formatPrice(recapData.totals.totalRevenue)}</strong>
+                <small>
+                  {recapData.totals.pendingRevenue > 0
+                    ? `Termasuk ${formatPrice(recapData.totals.pendingRevenue)} menunggu ACC`
+                    : "Seluruh pesanan sudah lunas"}
+                </small>
+              </article>
+            </section>
+
+            <section className="admin-panel recap-controls-panel">
+              <div className="recap-controls__grid">
+                <label>
+                  <span>Filter Status Pesanan</span>
+                  <select
+                    value={recapScope}
+                    onChange={(event) => setRecapScope(event.target.value as RecapScope)}
+                    aria-label="Filter status rekap"
+                  >
+                    <option value="valid">{RECAP_SCOPE_LABELS.valid}</option>
+                    <option value="lunas">{RECAP_SCOPE_LABELS.lunas}</option>
+                    <option value="all">{RECAP_SCOPE_LABELS.all}</option>
+                  </select>
+                </label>
+
+                <label>
+                  <span>Urutan Sheet 1 (Rekap Pesanan)</span>
+                  <select
+                    value={recapSort}
+                    onChange={(event) => setRecapSort(event.target.value as RecapSort)}
+                    aria-label="Urutan rekap pesanan"
+                  >
+                    <option value="order">Urutkan per ID Pesanan (MPC-001, ...)</option>
+                    <option value="class">Urutkan per Kelas (A–Z) untuk Distribusi</option>
+                  </select>
+                </label>
+
+                <label className="recap-sheet-check">
+                  <input
+                    type="checkbox"
+                    checked={includeClassSheet}
+                    onChange={(event) => setIncludeClassSheet(event.target.checked)}
+                  />
+                  <div>
+                    <strong>Sertakan Sheet 3: Rekap Per Kelas</strong>
+                    <small>Bantu panitia bagi pesanan saat distribusi per kelas</small>
+                  </div>
+                </label>
+              </div>
+
+              <div className="recap-controls__foot">
+                <div className="recap-sheets-pills">
+                  <span>Isi File Excel (.xlsx — tanpa foto SS):</span>
+                  <b>Sheet 1: Rekap Pesanan</b>
+                  <b>Sheet 2: Total Per Menu</b>
+                  {includeClassSheet && <b>Sheet 3: Rekap Per Kelas</b>}
+                </div>
+                <button
+                  type="button"
+                  className="admin-excel-btn admin-excel-btn--lg"
+                  disabled={exportingExcel || recapData.orders.length === 0}
+                  onClick={() => void handleExportExcel()}
+                >
+                  <Icon name="download" />
+                  <span>
+                    {exportingExcel
+                      ? "Membuat File Excel..."
+                      : `Export ke Excel (.xlsx · ${includeClassSheet ? "3" : "2"} Sheet)`}
+                  </span>
+                </button>
+              </div>
+            </section>
+
+            {/* Preview Sheet 2: Total Per Menu */}
+            <section className="admin-panel">
+              <div className="admin-panel__toolbar">
+                <div>
+                  <h2>Sheet 2 — Rekap Total Per Menu</h2>
+                  <span>
+                    Rincian jumlah porsi yang perlu disiapkan dapur & omzet per menu (
+                    {RECAP_SCOPE_LABELS[recapScope]})
+                  </span>
+                </div>
+                <div className="stock-total">
+                  <span>Total porsi dipesan</span>
+                  <strong>{recapData.totals.totalPortions} porsi</strong>
+                </div>
+              </div>
+
+              <div className="admin-table-wrap admin-desktop-only">
+                <table className="admin-table recap-menu-table">
+                  <thead>
+                    <tr>
+                      <th>No</th>
+                      <th>ID Menu</th>
+                      <th>Nama Menu</th>
+                      <th>Harga Satuan</th>
+                      <th>Qty Lunas (ACC)</th>
+                      <th>Qty Menunggu ACC</th>
+                      <th>Total Qty</th>
+                      <th>Omzet Lunas</th>
+                      <th>Total Omzet</th>
+                      <th>Sisa Stok</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recapData.menuRows.map((row, idx) => (
+                      <tr key={row.menuId}>
+                        <td>{idx + 1}</td>
+                        <td>
+                          <strong className="order-id">{row.menuId}</strong>
+                        </td>
+                        <td>
+                          <strong>{row.name}</strong>
+                        </td>
+                        <td>{formatPrice(row.unitPrice)}</td>
+                        <td>
+                          <span className="recap-qty-badge recap-qty-badge--lunas">
+                            {row.qtyLunas}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            className={`recap-qty-badge ${
+                              row.qtyPending > 0 ? "recap-qty-badge--pending" : ""
+                            }`}
+                          >
+                            {row.qtyPending}
+                          </span>
+                        </td>
+                        <td>
+                          <strong>{row.qtyTotal}</strong>
+                        </td>
+                        <td>{formatPrice(row.revenueLunas)}</td>
+                        <td>
+                          <strong className="recap-money">{formatPrice(row.revenueTotal)}</strong>
+                        </td>
+                        <td>{row.currentStock}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="recap-total-row">
+                      <td colSpan={4}>TOTAL KESELURUHAN</td>
+                      <td>{recapData.totals.lunasPortions}</td>
+                      <td>{recapData.totals.pendingPortions}</td>
+                      <td>{recapData.totals.totalPortions}</td>
+                      <td>{formatPrice(recapData.totals.lunasRevenue)}</td>
+                      <td>{formatPrice(recapData.totals.totalRevenue)}</td>
+                      <td>{totalStock}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              <div className="admin-mobile-cards">
+                {recapData.menuRows.map((row) => (
+                  <article className="mobile-recap-card" key={row.menuId}>
+                    <div className="mobile-recap-card__top">
+                      <div>
+                        <strong className="order-id">{row.menuId}</strong>
+                        <h3>{row.name}</h3>
+                        <small>{formatPrice(row.unitPrice)} · Sisa stok {row.currentStock}</small>
+                      </div>
+                      <div className="mobile-recap-card__qty">
+                        <strong>{row.qtyTotal}</strong>
+                        <span>porsi</span>
+                      </div>
+                    </div>
+                    <div className="mobile-recap-card__foot">
+                      <span>
+                        Lunas: <b>{row.qtyLunas}</b> · Pending: <b>{row.qtyPending}</b>
+                      </span>
+                      <strong>{formatPrice(row.revenueTotal)}</strong>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            {/* Preview Sheet 1: Rekap Pesanan (Tanpa Foto Bukti SS) */}
+            <section className="admin-panel">
+              <div className="admin-panel__toolbar">
+                <div>
+                  <h2>Sheet 1 — Rekap Daftar Pesanan (Tanpa Foto SS)</h2>
+                  <span>
+                    {recapData.orders.length} pesanan siap ekspor · tanpa lampiran screenshot bukti
+                    bayar
+                  </span>
+                </div>
+              </div>
+
+              {recapData.orders.length === 0 ? (
+                <div className="admin-empty">
+                  <p>Tidak ada pesanan untuk filter status yang dipilih.</p>
+                </div>
+              ) : (
+                <>
+                  <div className="admin-table-wrap admin-desktop-only">
+                    <table className="admin-table recap-orders-table">
+                      <thead>
+                        <tr>
+                          <th>No</th>
+                          <th>ID Pesanan</th>
+                          <th>Waktu</th>
+                          <th>Nama</th>
+                          <th>NIM</th>
+                          <th>Kelas</th>
+                          <th>No. WA</th>
+                          <th>Rincian Pesanan</th>
+                          <th>Porsi</th>
+                          <th>Total Harga</th>
+                          <th>Status</th>
+                          <th>Ambil</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {recapData.orders.map((order, idx) => {
+                          const porsi = order.items.reduce((s, line) => s + line.qty, 0);
+                          return (
+                            <tr key={order.id}>
+                              <td>{idx + 1}</td>
+                              <td>
+                                <strong className="order-id">{order.id}</strong>
+                              </td>
+                              <td className="recap-time-cell">
+                                {formatOrderTimestamp(order.createdAt)}
+                              </td>
+                              <td>
+                                <strong>{order.name}</strong>
+                              </td>
+                              <td>
+                                <span className="mono-cell">{order.nim}</span>
+                              </td>
+                              <td>
+                                <span className="class-pill">{order.className}</span>
+                              </td>
+                              <td>{formatPhoneDisplay(order.phone)}</td>
+                              <td>
+                                <div className="order-items">
+                                  {order.items.map((line, i) => (
+                                    <span key={`${line.menuId}-${i}`}>
+                                      {line.qty}× {line.name}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                              <td>
+                                <strong>{porsi}</strong>
+                              </td>
+                              <td>
+                                <strong className="recap-money">{formatPrice(order.total)}</strong>
+                              </td>
+                              <td>
+                                <span
+                                  className={`payment-pill payment--${paymentSlug(order.payment)}`}
+                                >
+                                  {order.payment === "Lunas" ? "Lunas (ACC)" : order.payment}
+                                </span>
+                              </td>
+                              <td>{order.collected ? "Sudah" : "Belum"}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="admin-mobile-cards">
+                    {recapData.orders.map((order, idx) => (
+                      <article className="mobile-recap-card" key={order.id}>
+                        <div className="mobile-recap-card__top">
+                          <div>
+                            <strong className="order-id">
+                              #{idx + 1} · {order.id}
+                            </strong>
+                            <h3>{order.name}</h3>
+                            <small>
+                              NIM {order.nim} · {order.className} ·{" "}
+                              {formatPhoneDisplay(order.phone)}
+                            </small>
+                          </div>
+                          <span className={`payment-pill payment--${paymentSlug(order.payment)}`}>
+                            {order.payment === "Lunas" ? "Lunas" : order.payment}
+                          </span>
+                        </div>
+                        <div className="mobile-order-card__items">
+                          {order.items.map((line, i) => (
+                            <span key={`${line.menuId}-${i}`}>
+                              {line.qty}× {line.name}
+                            </span>
+                          ))}
+                          <strong>
+                            Total: {formatPrice(order.total)} ·{" "}
+                            {order.collected ? "Sudah Ambil" : "Belum Ambil"}
+                          </strong>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </>
+              )}
+            </section>
+
+            {/* Preview Sheet 3: Rekap Distribusi Per Kelas */}
+            {includeClassSheet && recapData.classRows.length > 0 && (
+              <section className="admin-panel">
+                <div className="admin-panel__toolbar">
+                  <div>
+                    <h2>Sheet 3 — Rekap Distribusi Per Kelas</h2>
+                    <span>
+                      Ringkasan pesanan per kelas untuk memudahkan pembagian di Polstat STIS
+                    </span>
+                  </div>
+                </div>
+                <div className="admin-table-wrap admin-desktop-only">
+                  <table className="admin-table recap-class-table">
+                    <thead>
+                      <tr>
+                        <th>No</th>
+                        <th>Kelas</th>
+                        <th>Pemesan</th>
+                        <th>Lunas</th>
+                        <th>Pending</th>
+                        <th>Ambil</th>
+                        <th>Total Porsi</th>
+                        <th>Rincian Menu Per Kelas</th>
+                        <th>Total Nominal</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recapData.classRows.map((cls, idx) => (
+                        <tr key={cls.className}>
+                          <td>{idx + 1}</td>
+                          <td>
+                            <span className="class-pill">{cls.className}</span>
+                          </td>
+                          <td>{cls.orderCount}</td>
+                          <td>{cls.lunasCount}</td>
+                          <td>{cls.pendingCount}</td>
+                          <td>
+                            {cls.collectedCount}/{cls.orderCount}
+                          </td>
+                          <td>
+                            <strong>{cls.totalItems}</strong>
+                          </td>
+                          <td>{cls.menuBreakdown}</td>
+                          <td>
+                            <strong className="recap-money">{formatPrice(cls.totalAmount)}</strong>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="admin-mobile-cards">
+                  {recapData.classRows.map((cls) => (
+                    <article className="mobile-recap-card" key={cls.className}>
+                      <div className="mobile-recap-card__top">
+                        <div>
+                          <span className="class-pill">{cls.className}</span>
+                          <small style={{ display: "block", marginTop: 4 }}>
+                            {cls.orderCount} pemesan · Lunas {cls.lunasCount} · Ambil{" "}
+                            {cls.collectedCount}/{cls.orderCount}
+                          </small>
+                        </div>
+                        <div className="mobile-recap-card__qty">
+                          <strong>{cls.totalItems}</strong>
+                          <span>porsi</span>
+                        </div>
+                      </div>
+                      <p className="mobile-recap-card__breakdown">{cls.menuBreakdown}</p>
+                      <div className="mobile-recap-card__foot">
+                        <span>Total kelas</span>
+                        <strong>{formatPrice(cls.totalAmount)}</strong>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
           </>
         )}
 
