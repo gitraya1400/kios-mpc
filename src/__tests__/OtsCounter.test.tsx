@@ -2,48 +2,87 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import writeXlsxFile from "write-excel-file/browser";
 import App from "../App";
-import { OtsBatch } from "../store/otsStore";
+import { combineAllOtsBatches, OtsBatch } from "../store/otsStore";
 import { buildOtsBatchExcelSheets } from "../utils/recapExport";
 
-describe("Admin Counter OTS (On The Spot) per Batch", () => {
+describe("Admin Counter OTS (On The Spot) — Isolated from PO", () => {
   beforeEach(() => {
     window.history.pushState({}, "", "/admin-MPC");
     vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
-  it("starts a batch, records cash & QRIS walk-in orders with change & stock deduction, supports Undo and closing/starting next batch", async () => {
+  it("isolates OTS menus/prices/stock from PO, supports real-time editing, tx edits, Undo, multi-batch & combined recap", async () => {
     render(<App />);
 
     // Open Kasir OTS tab
     fireEvent.click(screen.getByRole("button", { name: /^Kasir OTS$/i }));
     expect(screen.getByRole("heading", { name: "Counter OTS" })).toBeInTheDocument();
+    expect(screen.getByText(/Terpisah dari Database PO/i)).toBeInTheDocument();
 
-    // 1. Start Batch #1 — Sesi Pagi
+    // 1. Start Batch #1 (clones initial menus independently from PO)
     fireEvent.change(screen.getByLabelText("Nama batch baru"), {
-      target: { value: "Batch #1 — Sesi Pagi" },
+      target: { value: "Batch #1 Sesi Pagi" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Mulai Batch #1 — Sesi Pagi/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Mulai Batch #1 Sesi Pagi/i }));
 
     expect(
-      await screen.findByRole("heading", { name: /Batch #1 — Sesi Pagi \(BATCH-01\)/i }),
+      await screen.findByRole("heading", { name: /Batch #1 Sesi Pagi \(BATCH-01\)/i }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Pembeli #1" })).toBeInTheDocument();
 
-    // 2. Tap Lontar Slice twice (+2 = Rp 20.000) & Es Sarang Burung once (+1 = Rp 6.000) -> Total Rp 26.000
-    const sliceCard = screen.getByRole("heading", { name: "Lontar Slice" }).closest("article")!;
-    const esCard = screen.getByRole("heading", { name: "Es Sarang Burung" }).closest("article")!;
+    // 2. Real-time edit: discount Lontar Slice (Rp 10.000 -> Rp 8.000, stock -> 15) & add new OTS-only menu "Air Mineral"
+    fireEvent.click(screen.getByRole("button", { name: /Edit Menu & Harga OTS/i }));
 
-    fireEvent.click(sliceCard);
-    fireEvent.click(sliceCard);
-    fireEvent.click(esCard);
+    fireEvent.click(screen.getByRole("button", { name: /Edit menu OTS Lontar Slice/i }));
+    fireEvent.change(screen.getByLabelText("Edit harga Lontar Slice"), {
+      target: { value: "8000" },
+    });
+    fireEvent.change(screen.getByLabelText("Edit stok Lontar Slice"), {
+      target: { value: "15" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Simpan$/i }));
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Edit harga Lontar Slice")).not.toBeInTheDocument();
+    });
+
+    // Add brand-new OTS-only menu: Air Mineral Rp 4.000, stock 30
+    fireEvent.change(screen.getByLabelText("Nama menu OTS baru"), {
+      target: { value: "Air Mineral" },
+    });
+    fireEvent.change(screen.getByLabelText("Harga menu OTS baru"), {
+      target: { value: "4000" },
+    });
+    fireEvent.change(screen.getByLabelText("Stok menu OTS baru"), {
+      target: { value: "30" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /\+ Tambah Menu OTS/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Tambah 1 Air Mineral/i })).toBeInTheDocument();
+    });
+
+    // Close menu editor
+    fireEvent.click(screen.getByRole("button", { name: /Tutup Edit Menu/i }));
+
+    // 3. Tap Lontar Slice twice (2 x Rp 8.000 = Rp 16.000) & Air Mineral once (Rp 4.000) -> Total Rp 20.000
+    const sliceTapBtn = screen.getByRole("button", { name: /Tambah 1 Lontar Slice/i });
+    const waterTapBtn = screen.getByRole("button", { name: /Tambah 1 Air Mineral/i });
+    const sliceCard = sliceTapBtn.closest("article")!;
+    const waterCard = waterTapBtn.closest("article")!;
+
+    expect(within(sliceCard).getByText(/Rp\s*8\.000/)).toBeInTheDocument();
+    expect(within(sliceCard).getByText("Stok 15")).toBeInTheDocument();
+
+    fireEvent.click(sliceTapBtn);
+    fireEvent.click(sliceTapBtn);
+    fireEvent.click(waterTapBtn);
 
     expect(within(sliceCard).getByText("×2")).toBeInTheDocument();
-    expect(within(esCard).getByText("×1")).toBeInTheDocument();
+    expect(within(waterCard).getByText("×1")).toBeInTheDocument();
 
-    // Enter cash received Rp 50.000 -> Kembalian Rp 24.000
+    // Cash received Rp 50.000 -> Kembalian Rp 30.000
     fireEvent.click(screen.getByRole("button", { name: "50rb" }));
     expect(screen.getByText("Kembalian")).toBeInTheDocument();
-    expect(screen.getByText(/Rp\s*24\.000/)).toBeInTheDocument();
+    expect(screen.getByText(/Rp\s*30\.000/)).toBeInTheDocument();
 
     // Complete order #1
     fireEvent.click(screen.getByRole("button", { name: /Selesaikan Pesanan \(#1\)/i }));
@@ -52,22 +91,49 @@ describe("Admin Counter OTS (On The Spot) per Batch", () => {
       expect(screen.getByText("OTS-B01-001")).toBeInTheDocument();
     });
 
-    // Ready for Pembeli #2 and stock deducted (24 -> 22, 32 -> 31)
+    // OTS batch stock deducted: Lontar Slice 15 -> 13, Air Mineral 30 -> 29
     expect(screen.getByRole("heading", { name: "Pembeli #2" })).toBeInTheDocument();
-    expect(within(sliceCard).getByText("Stok 22")).toBeInTheDocument();
-    expect(within(esCard).getByText("Stok 31")).toBeInTheDocument();
+    expect(within(sliceCard).getByText("Stok 13")).toBeInTheDocument();
+    expect(within(waterCard).getByText("Stok 29")).toBeInTheDocument();
 
-    // 3. Second buyer pays via QRIS (1x Lontar Mini = Rp 5.000)
-    const miniCard = screen.getByRole("heading", { name: "Lontar Mini" }).closest("article")!;
-    fireEvent.click(miniCard);
-    fireEvent.click(screen.getByRole("button", { name: /^QRIS$/i }));
+    // 4. Edit transaction #1 live: change buyer label & payment method Tunai -> QRIS
+    const tx1Row = screen.getByText("OTS-B01-001").closest("article")!;
+    fireEvent.click(within(tx1Row).getByRole("button", { name: /^Edit$/i }));
+    fireEvent.change(screen.getByLabelText("Edit label pembeli OTS-B01-001"), {
+      target: { value: "Rina 2ST1" },
+    });
+    fireEvent.change(screen.getByLabelText("Edit metode bayar OTS-B01-001"), {
+      target: { value: "QRIS" },
+    });
+    fireEvent.click(within(tx1Row).getByRole("button", { name: /^Simpan$/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Edit label pembeli OTS-B01-001")).not.toBeInTheDocument();
+    });
+    expect(within(tx1Row).getByText("Rina 2ST1")).toBeInTheDocument();
+    expect(within(tx1Row).getByText("QRIS")).toBeInTheDocument();
+
+    // Rename batch live
+    fireEvent.click(screen.getByRole("button", { name: "Ubah Nama" }));
+    fireEvent.change(screen.getByLabelText("Ubah nama batch"), {
+      target: { value: "Batch #1 Pagi (Updated)" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Simpan$/i }));
+    expect(
+      await screen.findByRole("heading", { name: /Batch #1 Pagi \(Updated\) \(BATCH-01\)/i }),
+    ).toBeInTheDocument();
+
+    // 5. Record order #2 (1x Lontar Mini) and Undo it -> restores ONLY OTS stock
+    const miniTapBtn = screen.getByRole("button", { name: /Tambah 1 Lontar Mini/i });
+    const miniCard = miniTapBtn.closest("article")!;
+    fireEvent.click(miniTapBtn);
     fireEvent.click(screen.getByRole("button", { name: /Selesaikan Pesanan \(#2\)/i }));
 
     await waitFor(() => {
       expect(screen.getByText("OTS-B01-002")).toBeInTheDocument();
     });
+    expect(within(miniCard).getByText("Stok 37")).toBeInTheDocument();
 
-    // 4. Undo order #2 -> restores Lontar Mini stock (38 -> 37 -> 38)
     const tx2Row = screen.getByText("OTS-B01-002").closest("article")!;
     fireEvent.click(within(tx2Row).getByRole("button", { name: /Batalkan \/ Undo/i }));
 
@@ -76,27 +142,54 @@ describe("Admin Counter OTS (On The Spot) per Batch", () => {
     });
     expect(within(miniCard).getByText("Stok 38")).toBeInTheDocument();
 
-    // 5. Close Batch #1 -> counter locks, then start Batch #2
+    // 6. Close Batch #1, start Batch #2 (inherits Air Mineral & Rp 8.000 Lontar Slice!)
     fireEvent.click(screen.getByRole("button", { name: "Tutup Batch" }));
     expect(screen.getByText(/Batch ini berstatus/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /\+ Mulai Batch Baru/i }));
     fireEvent.change(screen.getByLabelText("Nama batch baru"), {
-      target: { value: "Batch #2 — Sesi Siang" },
+      target: { value: "Batch #2 Sesi Siang" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Mulai Batch #2 — Sesi Siang/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Mulai Batch #2 Sesi Siang/i }));
 
     expect(
-      await screen.findByRole("heading", { name: /Batch #2 — Sesi Siang \(BATCH-02\)/i }),
+      await screen.findByRole("heading", { name: /Batch #2 Sesi Siang \(BATCH-02\)/i }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Pembeli #1" })).toBeInTheDocument();
+
+    // Air Mineral carried over to Batch #2! Record 1 Air Mineral sale in Batch #2
+    fireEvent.click(screen.getByRole("button", { name: /Tambah 1 Air Mineral/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Selesaikan Pesanan \(#1\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("OTS-B02-001")).toBeInTheDocument();
+    });
+
+    // 7. Switch to Combined All-Batches Recap tab
+    fireEvent.click(screen.getByRole("tab", { name: /Semua Batch \(Gabungan/i }));
+    expect(screen.getByText(/Rekap Gabungan Semua Batch OTS/i)).toBeInTheDocument();
+    expect(screen.getByText("OTS-B01-001")).toBeInTheDocument();
+    expect(screen.getByText("OTS-B02-001")).toBeInTheDocument();
+
+    // 8. CRITICAL CHECK: Verify PO Database (`Stok Menu`) was NEVER modified by any OTS edits/sales!
+    fireEvent.click(screen.getByRole("button", { name: /Stok Menu/i }));
+    const poTable = screen.getByRole("table");
+    const poSliceRow = within(poTable).getByText("Lontar Slice").closest("tr")!;
+    // PO Lontar Slice must still be Rp 10.000 and stock 24 (NOT Rp 8.000 / stock 13!)
+    expect(within(poSliceRow).getByText(/Rp\s*10\.000/)).toBeInTheDocument();
+    expect(within(poSliceRow).getByText("24")).toBeInTheDocument();
+    // OTS-only "Air Mineral" must NOT exist in PO catalog!
+    expect(within(poTable).queryByText("Air Mineral")).not.toBeInTheDocument();
   });
 
-  it("generates a valid 2-sheet OTS Excel (.xlsx) workbook for a batch", async () => {
-    const batch: OtsBatch = {
+  it("generates valid 2-sheet OTS Excel (.xlsx) workbooks for both single batch and combined batches", async () => {
+    const batch1: OtsBatch = {
       id: "BATCH-01",
-      name: "Batch #1 — Pagi",
+      name: "Batch #1 Pagi",
       status: "closed",
+      menus: [
+        { id: "MNU-001", name: "Lontar Slice", price: 8000, stock: 13 },
+        { id: "OTS-007", name: "Air Mineral", price: 4000, stock: 29 },
+      ],
       startedAt: "2026-12-17T01:00:00.000Z",
       closedAt: "2026-12-17T05:00:00.000Z",
       transactions: [
@@ -106,23 +199,62 @@ describe("Admin Counter OTS (On The Spot) per Batch", () => {
           seq: 1,
           customerLabel: "Pembeli #1",
           items: [
-            { menuId: "MNU-001", name: "Lontar Slice", qty: 2, price: 10000 },
-            { menuId: "MNU-006", name: "Es Sarang Burung", qty: 1, price: 6000 },
+            { menuId: "MNU-001", name: "Lontar Slice", qty: 2, price: 8000 },
+            { menuId: "OTS-007", name: "Air Mineral", qty: 1, price: 4000 },
           ],
-          total: 26000,
+          total: 20000,
           paymentMethod: "Tunai",
           cashReceived: 50000,
-          changeAmount: 24000,
+          changeAmount: 30000,
           deductedStock: true,
           createdAt: "2026-12-17T01:15:00.000Z",
         },
       ],
     };
 
-    const sheets = buildOtsBatchExcelSheets<Blob>(batch);
-    expect(sheets.map((s) => s.sheet)).toEqual(["Transaksi OTS", "Total Per Menu OTS"]);
+    const batch2: OtsBatch = {
+      id: "BATCH-02",
+      name: "Batch #2 Siang",
+      status: "active",
+      menus: [
+        { id: "MNU-001", name: "Lontar Slice", price: 8000, stock: 12 },
+        { id: "OTS-007", name: "Air Mineral", price: 4000, stock: 28 },
+      ],
+      startedAt: "2026-12-17T06:00:00.000Z",
+      closedAt: null,
+      transactions: [
+        {
+          id: "OTS-B02-001",
+          batchId: "BATCH-02",
+          seq: 1,
+          customerLabel: "Pembeli #1",
+          items: [{ menuId: "OTS-007", name: "Air Mineral", qty: 1, price: 4000 }],
+          total: 4000,
+          paymentMethod: "QRIS",
+          deductedStock: true,
+          createdAt: "2026-12-17T06:10:00.000Z",
+        },
+      ],
+    };
 
-    const arrayBuffer = await writeXlsxFile(sheets, {
+    const singleSheets = buildOtsBatchExcelSheets<Blob>(batch1);
+    expect(singleSheets.map((s) => s.sheet)).toEqual(["Transaksi OTS", "Total Per Menu OTS"]);
+
+    // Verify Sheet 2 includes "Sisa Stok OTS" column header
+    const sheet2 = singleSheets[1];
+    expect("data" in sheet2).toBe(true);
+    if ("data" in sheet2) {
+      const headerRow = sheet2.data[3];
+      expect(
+        headerRow.map((c) => (c && typeof c === "object" && "value" in c ? c.value : c)),
+      ).toContain("Sisa Stok OTS");
+    }
+
+    const combined = combineAllOtsBatches([batch1, batch2]);
+    expect(combined.transactions).toHaveLength(2);
+    const combinedSheets = buildOtsBatchExcelSheets<Blob>(combined);
+
+    const arrayBuffer = await writeXlsxFile(combinedSheets, {
       fontFamily: "Calibri",
       fontSize: 11,
     }).toArrayBuffer();

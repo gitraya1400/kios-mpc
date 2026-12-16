@@ -657,6 +657,11 @@
   color: #875b10;
 }
 
+.recap-qty-badge--muted {
+  background: #f3efe9;
+  color: #8b7d73;
+}
+
 .recap-money {
   color: var(--admin-burnt);
   white-space: nowrap;
@@ -696,6 +701,11 @@
   flex-wrap: wrap;
 }
 
+.ots-batch-bar__info {
+  min-width: 0;
+  flex: 1;
+}
+
 .ots-batch-bar__badges {
   display: flex;
   align-items: center;
@@ -721,8 +731,24 @@
 
 .ots-pill.is-closed {
   background: #f2ece4;
-  color: #77685e;
+  color: #6b5d53;
   border: 1px solid #ddd2c5;
+}
+
+.ots-pill.is-all {
+  background: #efe6fb;
+  color: #543284;
+  border: 1px solid #d4c0f0;
+}
+
+.ots-isolation-pill {
+  border-radius: 999px;
+  background: #fff3e3;
+  border: 1px solid #e7c59c;
+  color: #873a13;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 10px;
 }
 
 .ots-sync-pill {
@@ -733,6 +759,77 @@
   font-size: 10.5px;
   font-weight: 600;
   padding: 3px 10px;
+}
+
+.ots-batch-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ots-rename-trigger {
+  border: 1px solid #dfd3c4;
+  border-radius: 8px;
+  background: #fdfaf5;
+  color: var(--admin-brown);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+}
+
+.ots-rename-trigger:hover {
+  border-color: var(--admin-burnt);
+  color: var(--admin-burnt);
+}
+
+.ots-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+
+.ots-rename-form input {
+  min-width: 200px;
+  height: 38px;
+  border: 1.5px solid var(--admin-burnt);
+  border-radius: 9px;
+  background: #fff;
+  padding: 0 11px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--admin-brown);
+}
+
+.ots-rename-form .admin-primary-btn,
+.ots-rename-form .cancel-menu {
+  min-height: 38px;
+  height: 38px;
+  padding: 0 13px;
+}
+
+.ots-export-all-btn {
+  height: 42px;
+  border: 1.5px solid #b5dec6;
+  border-radius: 10px;
+  background: #f3fbf6;
+  color: #1c6b41;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0 12px;
+}
+
+.ots-export-all-btn:hover:not(:disabled) {
+  background: #e2f5ea;
+}
+
+.ots-export-all-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .ots-batch-time {
@@ -782,15 +879,21 @@
   flex-wrap: wrap;
 }
 
-.ots-new-batch-form input {
+.ots-new-batch-form input,
+.ots-new-batch-form select {
   flex: 1;
-  min-width: 220px;
+  min-width: 210px;
   height: 42px;
   border: 1px solid #ded7ce;
   border-radius: 10px;
   background: #fdfcf9;
+  color: var(--admin-ink);
   padding: 0 13px;
   font-size: 13px;
+}
+
+.filter-chip--all {
+  border-style: dashed;
 }
 
 .ots-batch-chips {
@@ -830,6 +933,242 @@
   margin-top: 2px;
 }
 
+.ots-panel-head__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ots-edit-toggle-btn {
+  min-height: 36px;
+  border: 1.5px solid #d9b999;
+  border-radius: 999px;
+  background: #fff6ea;
+  color: var(--admin-burnt);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0 13px;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.ots-edit-toggle-btn:hover {
+  border-color: var(--admin-burnt);
+  background: #ffebd2;
+}
+
+.ots-edit-toggle-btn.is-open {
+  border-color: var(--admin-brown);
+  background: var(--admin-brown);
+  color: #fff;
+}
+
+/* Inline Real-Time OTS Menu & Price Editor */
+.ots-editor-panel {
+  margin-top: 14px;
+  border: 1.5px solid #e4cfb8;
+  border-radius: 14px;
+  background: #fdf9f2;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ots-editor-notice {
+  border-radius: 10px;
+  background: #fff3e1;
+  border: 1px solid #ebd0ad;
+  color: #5b371d;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 9px 12px;
+}
+
+.ots-editor-add-form {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.5fr) minmax(95px, 0.85fr) minmax(80px, 0.65fr) auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.ots-editor-add-form input[type="text"],
+.ots-editor-add-form input[type="number"],
+.ots-editor-add-form input:not([type]) {
+  height: 40px;
+  min-width: 0;
+  border: 1px solid #ded4c8;
+  border-radius: 9px;
+  background: #fff;
+  color: var(--admin-ink);
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.ots-editor-add-form .admin-primary-btn {
+  height: 40px;
+  padding: 0 13px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ots-editor-photo-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  border: 1px dashed #c8b6a3;
+  border-radius: 9px;
+  background: #fff;
+  color: #6b5648;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 0 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ots-editor-photo-btn input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.ots-editor-empty {
+  border: 1px dashed #d8cab9;
+  border-radius: 10px;
+  padding: 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--admin-muted);
+}
+
+.ots-editor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.ots-editor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid #e7ded3;
+  border-radius: 10px;
+  background: #fff;
+  padding: 9px 11px;
+}
+
+.ots-editor-row.is-editing {
+  border-color: var(--admin-burnt);
+  background: #fffaf2;
+}
+
+.ots-editor-row__meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ots-editor-row__meta strong {
+  font-size: 13px;
+  color: var(--admin-brown);
+}
+
+.ots-editor-row__meta small {
+  font-size: 11.5px;
+  color: var(--admin-muted);
+}
+
+.ots-editor-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.ots-quick-stock-btn,
+.ots-edit-row-btn,
+.ots-del-row-btn,
+.ots-save-inline-btn,
+.ots-cancel-inline-btn,
+.ots-edit-tx-btn {
+  min-height: 30px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 9px;
+}
+
+.ots-quick-stock-btn {
+  border: 1px solid #ddd2c5;
+  background: #faf6f0;
+  color: var(--admin-brown);
+}
+
+.ots-quick-stock-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ots-edit-row-btn,
+.ots-edit-tx-btn {
+  border: 1px solid #dfbfa0;
+  background: #fff5e6;
+  color: var(--admin-burnt);
+}
+
+.ots-del-row-btn {
+  border: 1px solid #e7c5be;
+  background: #fff4f2;
+  color: #9b3729;
+}
+
+.ots-save-inline-btn {
+  border: 0;
+  background: #1d6f42;
+  color: #fff;
+}
+
+.ots-cancel-inline-btn {
+  border: 1px solid #d9cfc2;
+  background: #fff;
+  color: #5c4e46;
+}
+
+.ots-editor-row__edit {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(120px, 1.5fr) minmax(90px, 0.9fr) minmax(70px, 0.65fr) auto;
+  gap: 7px;
+  align-items: center;
+}
+
+.ots-editor-row__edit input {
+  height: 34px;
+  min-width: 0;
+  border: 1px solid #d9cec1;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--admin-ink);
+  padding: 0 9px;
+  font-size: 12.5px;
+}
+
+.ots-editor-row__edit-actions {
+  display: inline-flex;
+  gap: 5px;
+}
+
 .ots-stock-toggle {
   display: inline-flex;
   align-items: center;
@@ -864,7 +1203,6 @@
   border-radius: 14px;
   background: #fffdfa;
   overflow: hidden;
-  cursor: pointer;
   user-select: none;
   transition: transform 120ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
@@ -875,10 +1213,6 @@
   box-shadow: 0 8px 20px rgba(68, 35, 18, 0.1);
 }
 
-.ots-menu-card:active:not(.is-soldout) {
-  transform: scale(0.98);
-}
-
 .ots-menu-card.is-selected {
   border-color: #9c3f18;
   background: #fff8ee;
@@ -886,12 +1220,33 @@
 }
 
 .ots-menu-card.is-soldout {
-  opacity: 0.52;
+  opacity: 0.56;
+}
+
+.ots-menu-card__tap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ots-menu-card__tap:disabled {
   cursor: not-allowed;
+}
+
+.ots-menu-card__tap:focus-visible {
+  outline: 2.5px solid var(--admin-burnt);
+  outline-offset: -2px;
 }
 
 .ots-menu-card__media {
   position: relative;
+  width: 100%;
   height: 108px;
   background: #efe6d9;
 }
@@ -900,6 +1255,22 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.ots-menu-card__placeholder {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #4b281c 0%, #8f3c18 100%);
+  color: #fce9c8;
+}
+
+.ots-menu-card__placeholder span {
+  font-family: Georgia, serif;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
 .ots-menu-card__badge {
@@ -935,22 +1306,23 @@
   background: rgba(154, 49, 36, 0.94);
 }
 
-.ots-menu-card__body {
-  padding: 10px 11px 11px;
+.ots-menu-card__info {
+  padding: 10px 11px 6px;
   display: flex;
   flex-direction: column;
-  flex: 1;
+  gap: 2px;
 }
 
-.ots-menu-card__body h3 {
+.ots-menu-card__title {
+  display: block;
   font-size: 13px;
   font-weight: 700;
   color: var(--admin-brown);
   line-height: 1.25;
 }
 
-.ots-menu-card__body p {
-  margin-top: 2px;
+.ots-menu-card__price {
+  display: block;
   font-size: 12px;
   font-weight: 700;
   color: var(--admin-burnt);
@@ -958,7 +1330,7 @@
 
 .ots-menu-card__stepper {
   margin-top: auto;
-  padding-top: 9px;
+  padding: 6px 11px 11px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1407,6 +1779,35 @@
   margin-top: 8px;
   display: flex;
   justify-content: flex-end;
+  gap: 6px;
+}
+
+.ots-tx-edit-box {
+  margin-top: 9px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px;
+  border-radius: 9px;
+  background: #faf5ec;
+  border: 1px solid #e6d7c5;
+}
+
+.ots-tx-edit-box input,
+.ots-tx-edit-box select {
+  height: 32px;
+  border: 1px solid #d9cec1;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--admin-ink);
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.ots-tx-edit-box input {
+  flex: 1;
+  min-width: 130px;
 }
 
 .ots-undo-btn {
@@ -3201,6 +3602,27 @@
 
   .ots-menu-card__media {
     height: 92px;
+  }
+
+  .ots-editor-add-form,
+  .ots-editor-row__edit {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .ots-editor-add-form input:first-child,
+  .ots-editor-add-form .admin-primary-btn,
+  .ots-editor-row__edit input:first-child,
+  .ots-editor-row__edit-actions {
+    grid-column: 1 / -1;
+  }
+
+  .ots-editor-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ots-editor-row__actions {
+    justify-content: flex-end;
   }
 
   .admin-excel-btn--lg {

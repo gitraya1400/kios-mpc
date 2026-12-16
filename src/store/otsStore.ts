@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
-import { OrderLine } from "./kiosStore";
+import { MenuItem, OrderLine, resolveMenuImage } from "./kiosStore";
 
 export type OtsPaymentMethod = "Tunai" | "QRIS";
+
+export type OtsMenuItem = {
+  id: string;
+  name: string;
+  price: number;
+  stock: number;
+  image?: string;
+};
 
 export type OtsTransaction = {
   id: string;
@@ -22,12 +30,13 @@ export type OtsBatch = {
   id: string;
   name: string;
   status: "active" | "closed";
+  menus: OtsMenuItem[];
   startedAt: string;
   closedAt: string | null;
   transactions: OtsTransaction[];
 };
 
-const OTS_STORAGE_KEY = "kios_mpc_ots_batches_v1";
+const OTS_STORAGE_KEY = "kios_mpc_ots_batches_v2";
 const OTS_SYNC_EVENT = "kios-mpc-ots-sync";
 
 function readOtsLocal(): OtsBatch[] {
@@ -35,7 +44,12 @@ function readOtsLocal(): OtsBatch[] {
     const raw = window.localStorage.getItem(OTS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as OtsBatch[];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((b) => ({
+      ...b,
+      menus: Array.isArray(b.menus) ? b.menus : [],
+      transactions: Array.isArray(b.transactions) ? b.transactions : [],
+    }));
   } catch {
     return [];
   }
@@ -46,8 +60,18 @@ function writeOtsLocal(batches: OtsBatch[]) {
     window.localStorage.setItem(OTS_STORAGE_KEY, JSON.stringify(batches));
     window.dispatchEvent(new Event(OTS_SYNC_EVENT));
   } catch {
-    // Ignore quota errors
+    // Ignore storage quota errors
   }
+}
+
+export function clonePoMenusToOts(poMenus: MenuItem[]): OtsMenuItem[] {
+  return poMenus.map((item) => ({
+    id: item.id,
+    name: item.name,
+    price: item.price,
+    stock: Math.max(20, item.stock),
+    image: item.image,
+  }));
 }
 
 export function getNextBatchNumber(batches: OtsBatch[]): number {
@@ -57,6 +81,15 @@ export function getNextBatchNumber(batches: OtsBatch[]): number {
     return Number.isNaN(n) ? max : Math.max(max, n);
   }, 0);
   return maxNum + 1;
+}
+
+export function getNextOtsMenuId(menus: OtsMenuItem[]): string {
+  const maxNum = menus.reduce((max, item) => {
+    const match = item.id.match(/(\d+)$/);
+    const n = match ? Number.parseInt(match[1], 10) : 0;
+    return Number.isNaN(n) ? max : Math.max(max, n);
+  }, 0);
+  return `OTS-${String(maxNum + 1).padStart(3, "0")}`;
 }
 
 export function summarizeOtsBatch(batch: OtsBatch | null) {
@@ -75,6 +108,7 @@ export function summarizeOtsBatch(batch: OtsBatch | null) {
         unitPrice: number;
         qty: number;
         revenue: number;
+        remainingStock: number | null;
       }>,
     };
   }
@@ -86,10 +120,34 @@ export function summarizeOtsBatch(batch: OtsBatch | null) {
   let cashCount = 0;
   let qrisCount = 0;
 
+  const stockLookup = new Map<string, number>();
+  for (const m of batch.menus) {
+    stockLookup.set(m.id, m.stock);
+  }
+
   const menuMap = new Map<
     string,
-    { menuId: string; name: string; unitPrice: number; qty: number; revenue: number }
+    {
+      menuId: string;
+      name: string;
+      unitPrice: number;
+      qty: number;
+      revenue: number;
+      remainingStock: number | null;
+    }
   >();
+
+  // Seed with batch's current menus so even 0-sold items show remaining OTS stock cleanly
+  for (const m of batch.menus) {
+    menuMap.set(m.id, {
+      menuId: m.id,
+      name: m.name,
+      unitPrice: m.price,
+      qty: 0,
+      revenue: 0,
+      remainingStock: m.stock,
+    });
+  }
 
   for (const tx of batch.transactions) {
     totalRevenue += tx.total;
@@ -118,6 +176,7 @@ export function summarizeOtsBatch(batch: OtsBatch | null) {
           unitPrice: Number(line.price) || 0,
           qty,
           revenue: rev,
+          remainingStock: stockLookup.get(line.menuId) ?? null,
         });
       }
     }
@@ -137,10 +196,41 @@ export function summarizeOtsBatch(batch: OtsBatch | null) {
   };
 }
 
+export function combineAllOtsBatches(batches: OtsBatch[]): OtsBatch {
+  const allTx: OtsTransaction[] = [];
+  const mergedMenusMap = new Map<string, OtsMenuItem>();
+  let seq = 1;
+
+  const chronologicalBatches = [...batches].sort((a, b) =>
+    a.startedAt.localeCompare(b.startedAt),
+  );
+
+  for (const batch of chronologicalBatches) {
+    for (const m of batch.menus) {
+      mergedMenusMap.set(m.id, m);
+    }
+    const sortedTx = [...batch.transactions].sort((a, b) => a.seq - b.seq);
+    for (const tx of sortedTx) {
+      allTx.push({ ...tx, seq: seq++ });
+    }
+  }
+
+  return {
+    id: "ALL-OTS",
+    name: `Gabungan Semua Batch (${batches.length} Batch)`,
+    status: batches.some((b) => b.status === "active") ? "active" : "closed",
+    menus: Array.from(mergedMenusMap.values()),
+    startedAt: chronologicalBatches[0]?.startedAt ?? new Date().toISOString(),
+    closedAt: null,
+    transactions: allTx.reverse(),
+  };
+}
+
 type DbBatchRow = {
   id: string;
   name: string;
   status: string;
+  menus?: OtsMenuItem[] | null;
   started_at: string;
   closed_at: string | null;
 };
@@ -159,6 +249,17 @@ type DbTxRow = {
   created_at: string;
 };
 
+function hydrateOtsMenus(raw?: OtsMenuItem[] | null): OtsMenuItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => ({
+    id: item.id,
+    name: item.name,
+    price: Math.max(0, Number(item.price) || 0),
+    stock: Math.max(0, Number(item.stock) || 0),
+    image: item.image ? resolveMenuImage(item.image, item.id) : undefined,
+  }));
+}
+
 export function useOtsStore() {
   const [batches, setBatchesState] = useState<OtsBatch[]>(() => readOtsLocal());
   const [cloudSynced, setCloudSynced] = useState<boolean>(false);
@@ -172,7 +273,7 @@ export function useOtsStore() {
     const [batchRes, txRes] = await Promise.all([
       client
         .from("ots_batches")
-        .select("id,name,status,started_at,closed_at")
+        .select("id,name,status,menus,started_at,closed_at")
         .order("started_at", { ascending: false }),
       client
         .from("ots_transactions")
@@ -182,7 +283,6 @@ export function useOtsStore() {
         .order("created_at", { ascending: false }),
     ]);
 
-    // If optional OTS tables haven't been created in Supabase yet, stay cleanly in local mode
     if (batchRes.error || txRes.error) {
       setCloudSynced(false);
       return;
@@ -212,6 +312,7 @@ export function useOtsStore() {
       id: row.id,
       name: row.name,
       status: row.status === "closed" ? "closed" : "active",
+      menus: hydrateOtsMenus(row.menus),
       startedAt: row.started_at,
       closedAt: row.closed_at,
       transactions: txByBatch.get(row.id) ?? [],
@@ -269,14 +370,28 @@ export function useOtsStore() {
     writeOtsLocal(next);
   }, []);
 
+  const persistBatchMenus = useCallback(
+    async (batchId: string, nextMenus: OtsMenuItem[]) => {
+      const next = batchesRef.current.map((b) =>
+        b.id === batchId ? { ...b, menus: nextMenus } : b,
+      );
+      updateLocal(next);
+
+      if (supabase && cloudSynced) {
+        await supabase.from("ots_batches").update({ menus: nextMenus }).eq("id", batchId);
+      }
+    },
+    [cloudSynced, updateLocal],
+  );
+
   const startBatch = useCallback(
-    async (customName?: string): Promise<OtsBatch> => {
+    async (customName: string | undefined, initialMenus: OtsMenuItem[]): Promise<OtsBatch> => {
       const nextNum = getNextBatchNumber(batchesRef.current);
       const id = `BATCH-${String(nextNum).padStart(2, "0")}`;
       const now = new Date().toISOString();
       const name = customName?.trim() || `Batch #${nextNum}`;
+      const clonedMenus = initialMenus.map((m) => ({ ...m }));
 
-      // Close any previously active batch automatically
       const closedPrev = batchesRef.current.map((b) =>
         b.status === "active" ? { ...b, status: "closed" as const, closedAt: now } : b,
       );
@@ -285,6 +400,7 @@ export function useOtsStore() {
         id,
         name,
         status: "active",
+        menus: clonedMenus,
         startedAt: now,
         closedAt: null,
         transactions: [],
@@ -302,12 +418,29 @@ export function useOtsStore() {
           id: created.id,
           name: created.name,
           status: "active",
+          menus: created.menus,
           started_at: created.startedAt,
           closed_at: null,
         });
       }
 
       return created;
+    },
+    [cloudSynced, updateLocal],
+  );
+
+  const renameBatch = useCallback(
+    async (batchId: string, nextName: string) => {
+      const trimmed = nextName.trim();
+      if (!trimmed) return;
+      const next = batchesRef.current.map((b) =>
+        b.id === batchId ? { ...b, name: trimmed } : b,
+      );
+      updateLocal(next);
+
+      if (supabase && cloudSynced) {
+        await supabase.from("ots_batches").update({ name: trimmed }).eq("id", batchId);
+      }
     },
     [cloudSynced, updateLocal],
   );
@@ -358,6 +491,51 @@ export function useOtsStore() {
     [cloudSynced, updateLocal],
   );
 
+  // Independent real-time OTS menu CRUD (completely isolated from PO menus!)
+  const upsertBatchMenu = useCallback(
+    async (batchId: string, item: Omit<OtsMenuItem, "id"> & { id?: string }) => {
+      const batch = batchesRef.current.find((b) => b.id === batchId);
+      if (!batch) return;
+      const id = item.id?.trim().toUpperCase() || getNextOtsMenuId(batch.menus);
+      const normalized: OtsMenuItem = {
+        id,
+        name: item.name.trim(),
+        price: Math.max(0, Math.round(item.price)),
+        stock: Math.max(0, Math.round(item.stock)),
+        image: item.image,
+      };
+      const exists = batch.menus.some((m) => m.id === id);
+      const nextMenus = exists
+        ? batch.menus.map((m) => (m.id === id ? normalized : m))
+        : [...batch.menus, normalized];
+      await persistBatchMenus(batchId, nextMenus);
+      return normalized;
+    },
+    [persistBatchMenus],
+  );
+
+  const deleteBatchMenu = useCallback(
+    async (batchId: string, menuId: string) => {
+      const batch = batchesRef.current.find((b) => b.id === batchId);
+      if (!batch) return;
+      const nextMenus = batch.menus.filter((m) => m.id !== menuId);
+      await persistBatchMenus(batchId, nextMenus);
+    },
+    [persistBatchMenus],
+  );
+
+  const adjustBatchMenuStock = useCallback(
+    async (batchId: string, menuId: string, delta: number) => {
+      const batch = batchesRef.current.find((b) => b.id === batchId);
+      if (!batch) return;
+      const nextMenus = batch.menus.map((m) =>
+        m.id === menuId ? { ...m, stock: Math.max(0, m.stock + delta) } : m,
+      );
+      await persistBatchMenus(batchId, nextMenus);
+    },
+    [persistBatchMenus],
+  );
+
   const addTransaction = useCallback(
     async (
       batchId: string,
@@ -396,9 +574,30 @@ export function useOtsStore() {
         createdAt: new Date().toISOString(),
       };
 
-      const next = batchesRef.current.map((b) =>
-        b.id === batchId ? { ...b, transactions: [created, ...b.transactions] } : b,
-      );
+      // Deduct ONLY from this batch's independent OTS menu stock (never touches PO stock!)
+      const qtyMap = new Map<string, number>();
+      if (payload.deductedStock) {
+        for (const line of payload.items) {
+          qtyMap.set(line.menuId, (qtyMap.get(line.menuId) ?? 0) + line.qty);
+        }
+      }
+
+      let updatedBatchMenus: OtsMenuItem[] | null = null;
+      const next = batchesRef.current.map((b) => {
+        if (b.id !== batchId) return b;
+        const nextMenus = payload.deductedStock
+          ? b.menus.map((m) => {
+              const used = qtyMap.get(m.id) ?? 0;
+              return used > 0 ? { ...m, stock: Math.max(0, m.stock - used) } : m;
+            })
+          : b.menus;
+        updatedBatchMenus = nextMenus;
+        return {
+          ...b,
+          menus: nextMenus,
+          transactions: [created, ...b.transactions],
+        };
+      });
       updateLocal(next);
 
       if (supabase && cloudSynced) {
@@ -415,9 +614,62 @@ export function useOtsStore() {
           deducted_stock: created.deductedStock,
           created_at: created.createdAt,
         });
+        if (payload.deductedStock && updatedBatchMenus) {
+          await supabase
+            .from("ots_batches")
+            .update({ menus: updatedBatchMenus })
+            .eq("id", batchId);
+        }
       }
 
       return created;
+    },
+    [cloudSynced, updateLocal],
+  );
+
+  const updateTransaction = useCallback(
+    async (
+      batchId: string,
+      txId: string,
+      patch: { customerLabel?: string; paymentMethod?: OtsPaymentMethod },
+    ) => {
+      let updatedTx: OtsTransaction | null = null;
+      const next = batchesRef.current.map((b) => {
+        if (b.id !== batchId) return b;
+        return {
+          ...b,
+          transactions: b.transactions.map((t) => {
+            if (t.id !== txId) return t;
+            const paymentMethod = patch.paymentMethod ?? t.paymentMethod;
+            const nextTx: OtsTransaction = {
+              ...t,
+              customerLabel:
+                patch.customerLabel !== undefined
+                  ? patch.customerLabel.trim() || `Pembeli #${t.seq}`
+                  : t.customerLabel,
+              paymentMethod,
+              cashReceived: paymentMethod === "QRIS" ? undefined : t.cashReceived,
+              changeAmount: paymentMethod === "QRIS" ? undefined : t.changeAmount,
+            };
+            updatedTx = nextTx;
+            return nextTx;
+          }),
+        };
+      });
+      updateLocal(next);
+
+      if (supabase && cloudSynced && updatedTx) {
+        const tx = updatedTx as OtsTransaction;
+        await supabase
+          .from("ots_transactions")
+          .update({
+            customer_label: tx.customerLabel,
+            payment_method: tx.paymentMethod,
+            cash_received: tx.cashReceived ?? null,
+            change_amount: tx.changeAmount ?? null,
+          })
+          .eq("id", txId);
+      }
     },
     [cloudSynced, updateLocal],
   );
@@ -427,15 +679,32 @@ export function useOtsStore() {
       const targetBatch = batchesRef.current.find((b) => b.id === batchId);
       const removed = targetBatch?.transactions.find((t) => t.id === txId) ?? null;
 
-      const next = batchesRef.current.map((b) =>
-        b.id === batchId
-          ? { ...b, transactions: b.transactions.filter((t) => t.id !== txId) }
-          : b,
-      );
+      let restoredMenus: OtsMenuItem[] | null = null;
+      const next = batchesRef.current.map((b) => {
+        if (b.id !== batchId) return b;
+        const nextMenus =
+          removed && removed.deductedStock
+            ? b.menus.map((m) => {
+                const returned = removed.items
+                  .filter((line) => line.menuId === m.id)
+                  .reduce((sum, line) => sum + line.qty, 0);
+                return returned > 0 ? { ...m, stock: m.stock + returned } : m;
+              })
+            : b.menus;
+        restoredMenus = nextMenus;
+        return {
+          ...b,
+          menus: nextMenus,
+          transactions: b.transactions.filter((t) => t.id !== txId),
+        };
+      });
       updateLocal(next);
 
       if (supabase && cloudSynced) {
         await supabase.from("ots_transactions").delete().eq("id", txId);
+        if (removed?.deductedStock && restoredMenus) {
+          await supabase.from("ots_batches").update({ menus: restoredMenus }).eq("id", batchId);
+        }
       }
 
       return removed;
@@ -459,9 +728,14 @@ export function useOtsStore() {
     batches,
     cloudSynced,
     startBatch,
+    renameBatch,
     closeBatch,
     reopenBatch,
+    upsertBatchMenu,
+    deleteBatchMenu,
+    adjustBatchMenuStock,
     addTransaction,
+    updateTransaction,
     deleteTransaction,
     deleteBatch,
   };

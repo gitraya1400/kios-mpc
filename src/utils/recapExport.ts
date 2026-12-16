@@ -747,8 +747,16 @@ export function buildOtsBatchExcelSheets<FileContent = Blob>(
     totalCell(""),
   ]);
 
-  // Sheet 2: Total Terjual Per Menu di Batch OTS
-  const menuHeaders = ["No", "ID Menu", "Nama Menu", "Harga Satuan", "Total Terjual", "Total Omzet"];
+  // Sheet 2: Total Terjual Per Menu di Batch OTS (termasuk sisa stok OTS batch)
+  const menuHeaders = [
+    "No",
+    "ID Menu",
+    "Nama Menu",
+    "Harga Satuan",
+    "Total Terjual",
+    "Total Omzet",
+    "Sisa Stok OTS",
+  ];
   const menuRows: Row[] = [
     titleCell(`REKAP PER MENU OTS — ${batch.name.toUpperCase()}`, menuHeaders.length),
     subtitleCell(metaLine, menuHeaders.length),
@@ -765,9 +773,17 @@ export function buildOtsBatchExcelSheets<FileContent = Blob>(
       dataCell(row.unitPrice, { zebra, format: CURRENCY_FMT }),
       dataCell(row.qty, { zebra, align: "center", bold: true }),
       dataCell(row.revenue, { zebra, format: CURRENCY_FMT, bold: true }),
+      dataCell(row.remainingStock !== null ? row.remainingStock : "-", {
+        zebra,
+        align: "center",
+      }),
     ]);
   });
 
+  const totalRemainingOts = summary.perMenu.reduce(
+    (sum, r) => sum + (r.remainingStock ?? 0),
+    0,
+  );
   menuRows.push([
     totalCell("TOTAL", { align: "center" }),
     totalCell(`${summary.perMenu.length} Menu`, { align: "center" }),
@@ -775,6 +791,7 @@ export function buildOtsBatchExcelSheets<FileContent = Blob>(
     totalCell(""),
     totalCell(summary.totalPortions, { align: "center" }),
     totalCell(summary.totalRevenue, { format: CURRENCY_FMT }),
+    totalCell(totalRemainingOts, { align: "center" }),
   ]);
 
   return [
@@ -805,6 +822,7 @@ export function buildOtsBatchExcelSheets<FileContent = Blob>(
         { width: 16 },
         { width: 15 },
         { width: 19 },
+        { width: 15 },
       ],
       orientation: "landscape",
     },

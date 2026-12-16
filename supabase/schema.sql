@@ -65,14 +65,18 @@ values (
 )
 on conflict (id) do nothing;
 
--- 2c. Tabel Event On The Spot (OTS) per Batch (Opsional untuk sinkronisasi multi-HP petugas)
+-- 2c. Tabel Event On The Spot (OTS) per Batch — 100% TERPISAH dari database utama PO
 create table if not exists public.ots_batches (
   id text primary key,
   name text not null,
   status text not null default 'active' check (status in ('active', 'closed')),
+  menus jsonb not null default '[]'::jsonb,
   started_at timestamptz not null default now(),
   closed_at timestamptz
 );
+
+alter table public.ots_batches
+  add column if not exists menus jsonb not null default '[]'::jsonb;
 
 create table if not exists public.ots_transactions (
   id text primary key,

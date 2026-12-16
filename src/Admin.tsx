@@ -598,10 +598,10 @@ export default function Admin({ onNavigate }: AdminProps) {
         "Cek bukti SS pembayaran QRIS, ACC pesanan menjadi Lunas, dan pantau pengambilan bazaar.",
     },
     ots: {
-      eyebrow: "Kasir lapangan · On The Spot per Batch",
+      eyebrow: "Kasir lapangan · Terpisah dari PO Utama",
       title: "Counter OTS",
       description:
-        "Mulai batch event, ketuk menu yang dibeli tiap pengunjung ke keranjang cepat, hitung kembalian, dan rekap per batch.",
+        "Sistem kasir on the spot per batch di luar PO. Edit menu, harga, dan stok OTS secara realtime, hitung kembalian, serta ekspor rekap.",
     },
     recap: {
       eyebrow: "Laporan produksi & bendahara",
@@ -1139,10 +1139,8 @@ export default function Admin({ onNavigate }: AdminProps) {
           </>
         )}
 
-        {/* Counter OTS (On The Spot) per Batch Tab */}
-        {activeTab === "ots" && (
-          <OtsCounter menus={menus} onAdjustStock={adjustStock} onToast={showToast} />
-        )}
+        {/* Counter OTS (On The Spot) per Batch Tab — Isolated from PO */}
+        {activeTab === "ots" && <OtsCounter templateMenus={menus} onToast={showToast} />}
 
         {/* Rekap & Export Excel Tab */}
         {activeTab === "recap" && (
