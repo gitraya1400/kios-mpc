@@ -7,6 +7,7 @@ import {
   Order,
   ORDER_PERIOD_TEXT,
 } from "../store/kiosStore";
+import { OtsBatch, summarizeOtsBatch } from "../store/otsStore";
 
 export type RecapScope = "valid" | "lunas" | "all";
 export type RecapSort = "order" | "class";
@@ -665,6 +666,160 @@ export async function exportRecapToExcel(
     exportedAt: now,
   });
   const fileName = buildExcelFilename(recap.scope, now);
+  await writeXlsxFile(sheets, { fontFamily: "Calibri", fontSize: 11 }).toFile(fileName);
+  return fileName;
+}
+
+export function buildOtsBatchExcelSheets<FileContent = Blob>(
+  batch: OtsBatch,
+  exportedAt = new Date(),
+): Sheet<FileContent>[] {
+  const summary = summarizeOtsBatch(batch);
+  const metaLine = `Batch: ${batch.name} (${batch.id}) · Status: ${
+    batch.status === "active" ? "Aktif" : "Selesai"
+  } · Mulai: ${formatOrderTimestamp(batch.startedAt)} · Diekspor: ${formatOrderTimestamp(
+    exportedAt.toISOString(),
+  )}`;
+
+  // Sheet 1: Transaksi OTS per Pesanan
+  const txHeaders = [
+    "No",
+    "ID Transaksi",
+    "Waktu",
+    "Pembeli / Catatan",
+    "Rincian Menu",
+    "Total Porsi",
+    "Total Harga",
+    "Metode Bayar",
+    "Uang Diterima",
+    "Kembalian",
+  ];
+
+  const txRows: Row[] = [
+    titleCell(`REKAP TRANSAKSI ON THE SPOT (OTS) — ${batch.name.toUpperCase()}`, txHeaders.length),
+    subtitleCell(metaLine, txHeaders.length),
+    [],
+    headerRow(txHeaders),
+  ];
+
+  const chronological = [...batch.transactions].sort((a, b) => a.seq - b.seq);
+  chronological.forEach((tx, idx) => {
+    const zebra = idx % 2 === 1;
+    const porsi = tx.items.reduce((s, line) => s + line.qty, 0);
+    const itemsText = tx.items.map((line) => `${line.qty}× ${line.name}`).join("\n");
+    txRows.push([
+      dataCell(idx + 1, { zebra, align: "center" }),
+      dataCell(tx.id, { zebra, align: "center", bold: true, textColor: "#9C3F18" }),
+      dataCell(formatOrderTimestamp(tx.createdAt), { zebra, align: "center" }),
+      dataCell(tx.customerLabel, { zebra, bold: true }),
+      dataCell(itemsText, { zebra, wrap: true }),
+      dataCell(porsi, { zebra, align: "center" }),
+      dataCell(tx.total, { zebra, format: CURRENCY_FMT, bold: true }),
+      dataCell(tx.paymentMethod, {
+        align: "center",
+        bold: true,
+        bgColor: tx.paymentMethod === "QRIS" ? "#EAF4FC" : "#EAF8F0",
+        textColor: tx.paymentMethod === "QRIS" ? "#1E5B8A" : "#1E6B43",
+      }),
+      dataCell(tx.cashReceived !== undefined ? tx.cashReceived : "-", {
+        zebra,
+        align: tx.cashReceived !== undefined ? "right" : "center",
+        format: CURRENCY_FMT,
+      }),
+      dataCell(tx.changeAmount !== undefined ? tx.changeAmount : "-", {
+        zebra,
+        align: tx.changeAmount !== undefined ? "right" : "center",
+        format: CURRENCY_FMT,
+      }),
+    ]);
+  });
+
+  txRows.push([
+    totalCell("TOTAL", { align: "center" }),
+    totalCell(`${summary.txCount} Pesanan`, { align: "center" }),
+    totalCell(""),
+    totalCell(""),
+    totalCell(`Tunai: ${summary.cashCount} · QRIS: ${summary.qrisCount}`),
+    totalCell(summary.totalPortions, { align: "center" }),
+    totalCell(summary.totalRevenue, { format: CURRENCY_FMT }),
+    totalCell(""),
+    totalCell(""),
+    totalCell(""),
+  ]);
+
+  // Sheet 2: Total Terjual Per Menu di Batch OTS
+  const menuHeaders = ["No", "ID Menu", "Nama Menu", "Harga Satuan", "Total Terjual", "Total Omzet"];
+  const menuRows: Row[] = [
+    titleCell(`REKAP PER MENU OTS — ${batch.name.toUpperCase()}`, menuHeaders.length),
+    subtitleCell(metaLine, menuHeaders.length),
+    [],
+    headerRow(menuHeaders),
+  ];
+
+  summary.perMenu.forEach((row, idx) => {
+    const zebra = idx % 2 === 1;
+    menuRows.push([
+      dataCell(idx + 1, { zebra, align: "center" }),
+      dataCell(row.menuId, { zebra, align: "center", bold: true, textColor: "#9C3F18" }),
+      dataCell(row.name, { zebra, bold: true }),
+      dataCell(row.unitPrice, { zebra, format: CURRENCY_FMT }),
+      dataCell(row.qty, { zebra, align: "center", bold: true }),
+      dataCell(row.revenue, { zebra, format: CURRENCY_FMT, bold: true }),
+    ]);
+  });
+
+  menuRows.push([
+    totalCell("TOTAL", { align: "center" }),
+    totalCell(`${summary.perMenu.length} Menu`, { align: "center" }),
+    totalCell("TOTAL KESELURUHAN"),
+    totalCell(""),
+    totalCell(summary.totalPortions, { align: "center" }),
+    totalCell(summary.totalRevenue, { format: CURRENCY_FMT }),
+  ]);
+
+  return [
+    {
+      sheet: "Transaksi OTS",
+      data: txRows,
+      columns: [
+        { width: 6 },
+        { width: 16 },
+        { width: 20 },
+        { width: 20 },
+        { width: 34 },
+        { width: 13 },
+        { width: 17 },
+        { width: 14 },
+        { width: 17 },
+        { width: 16 },
+      ],
+      orientation: "landscape",
+    },
+    {
+      sheet: "Total Per Menu OTS",
+      data: menuRows,
+      columns: [
+        { width: 6 },
+        { width: 14 },
+        { width: 26 },
+        { width: 16 },
+        { width: 15 },
+        { width: 19 },
+      ],
+      orientation: "landscape",
+    },
+  ];
+}
+
+export async function exportOtsBatchToExcel(batch: OtsBatch): Promise<string> {
+  const { default: writeXlsxFile } = await import("write-excel-file/browser");
+  const now = new Date();
+  const sheets = buildOtsBatchExcelSheets<Blob>(batch, now);
+  const safeName = batch.name
+    .replace(/[^a-zA-Z0-9-_ ]/g, "")
+    .trim()
+    .replace(/\s+/g, "-");
+  const fileName = `OTS-Kios-MPC-${safeName || batch.id}.xlsx`;
   await writeXlsxFile(sheets, { fontFamily: "Calibri", fontSize: 11 }).toFile(fileName);
   return fileName;
 }

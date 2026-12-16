@@ -65,6 +65,29 @@ values (
 )
 on conflict (id) do nothing;
 
+-- 2c. Tabel Event On The Spot (OTS) per Batch (Opsional untuk sinkronisasi multi-HP petugas)
+create table if not exists public.ots_batches (
+  id text primary key,
+  name text not null,
+  status text not null default 'active' check (status in ('active', 'closed')),
+  started_at timestamptz not null default now(),
+  closed_at timestamptz
+);
+
+create table if not exists public.ots_transactions (
+  id text primary key,
+  batch_id text not null references public.ots_batches(id) on delete cascade,
+  seq integer not null default 1,
+  customer_label text not null default 'Pembeli',
+  items jsonb not null default '[]'::jsonb,
+  total integer not null check (total >= 0),
+  payment_method text not null default 'Tunai' check (payment_method in ('Tunai', 'QRIS')),
+  cash_received integer,
+  change_amount integer,
+  deducted_stock boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
 -- Sequence untuk Nomor Pesanan otomatis (MPC-001, MPC-002, ...)
 create sequence if not exists public.kios_order_seq start 1;
 
@@ -223,6 +246,8 @@ on conflict (id) do nothing;
 alter table public.menus enable row level security;
 alter table public.orders enable row level security;
 alter table public.app_settings enable row level security;
+alter table public.ots_batches enable row level security;
+alter table public.ots_transactions enable row level security;
 
 drop policy if exists "Allow all access menus" on public.menus;
 create policy "Allow all access menus"
@@ -243,6 +268,22 @@ create policy "Allow all access orders"
 drop policy if exists "Allow all access app_settings" on public.app_settings;
 create policy "Allow all access app_settings"
   on public.app_settings
+  for all
+  to anon, authenticated
+  using (true)
+  with check (true);
+
+drop policy if exists "Allow all access ots_batches" on public.ots_batches;
+create policy "Allow all access ots_batches"
+  on public.ots_batches
+  for all
+  to anon, authenticated
+  using (true)
+  with check (true);
+
+drop policy if exists "Allow all access ots_transactions" on public.ots_transactions;
+create policy "Allow all access ots_transactions"
+  on public.ots_transactions
   for all
   to anon, authenticated
   using (true)
@@ -305,6 +346,20 @@ begin
     where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'app_settings'
   ) then
     alter publication supabase_realtime add table public.app_settings;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'ots_batches'
+  ) then
+    alter publication supabase_realtime add table public.ots_batches;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'ots_transactions'
+  ) then
+    alter publication supabase_realtime add table public.ots_transactions;
   end if;
 end
 $$;

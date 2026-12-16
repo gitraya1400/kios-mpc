@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import mascotSticker from "./assets/maskot-sticker.png";
 import mpcLogo from "./assets/mpc-logo.png";
+import OtsCounter from "./OtsCounter";
 import {
   compressImageFile,
   DISTRIBUTION_LOCATION,
@@ -28,7 +29,7 @@ import {
 } from "./utils/recapExport";
 import "./admin.css";
 
-type Tab = "orders" | "recap" | "chat" | "stock" | "menu" | "maintenance";
+type Tab = "orders" | "ots" | "recap" | "chat" | "stock" | "menu" | "maintenance";
 type OrderFilter = "all" | "Menunggu ACC" | "Lunas" | "Ditolak" | "pending_pickup";
 type ChatTemplateKey = "acc" | "pickup" | "reject" | "custom";
 
@@ -41,6 +42,7 @@ function Icon({
 }: {
   name:
     | "orders"
+    | "ots"
     | "recap"
     | "chat"
     | "stock"
@@ -67,6 +69,13 @@ function Icon({
       <>
         <path d="M7 4h10v16H7z" />
         <path d="M9.5 4V2.5h5V4M10 9h4M10 13h4M10 17h2" />
+      </>
+    ),
+    ots: (
+      <>
+        <path d="M6 2h12l2 5H4l2-5Z" />
+        <path d="M4 7h16v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7Z" />
+        <path d="M9 12h6M12 9v6" />
       </>
     ),
     recap: (
@@ -588,6 +597,12 @@ export default function Admin({ onNavigate }: AdminProps) {
       description:
         "Cek bukti SS pembayaran QRIS, ACC pesanan menjadi Lunas, dan pantau pengambilan bazaar.",
     },
+    ots: {
+      eyebrow: "Kasir lapangan · On The Spot per Batch",
+      title: "Counter OTS",
+      description:
+        "Mulai batch event, ketuk menu yang dibeli tiap pengunjung ke keranjang cepat, hitung kembalian, dan rekap per batch.",
+    },
     recap: {
       eyebrow: "Laporan produksi & bendahara",
       title: "Rekap & Export Excel",
@@ -638,6 +653,14 @@ export default function Admin({ onNavigate }: AdminProps) {
             <Icon name="orders" />
             <span>Pesanan</span>
             <b>{pendingAccCount > 0 ? `${pendingAccCount} ACC` : orders.length}</b>
+          </button>
+          <button
+            type="button"
+            className={activeTab === "ots" ? "active" : ""}
+            onClick={() => setActiveTab("ots")}
+          >
+            <Icon name="ots" />
+            <span>Kasir OTS</span>
           </button>
           <button
             type="button"
@@ -1114,6 +1137,11 @@ export default function Admin({ onNavigate }: AdminProps) {
               )}
             </section>
           </>
+        )}
+
+        {/* Counter OTS (On The Spot) per Batch Tab */}
+        {activeTab === "ots" && (
+          <OtsCounter menus={menus} onAdjustStock={adjustStock} onToast={showToast} />
         )}
 
         {/* Rekap & Export Excel Tab */}
